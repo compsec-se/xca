@@ -1,6 +1,10 @@
 /* Exercise token key operations without a smart card or a real provider. */
 #include <QApplication>
-#include <QInputDialog>
+#include <QComboBox>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QLabel>
+#include <QPushButton>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
@@ -17,6 +21,9 @@ char segv_data[1024];
 enum SlotChoice { AutomaticId, RejectSlot, Confirm9a, Confirm9c, Confirm82, Confirm95 };
 Q_DECLARE_METATYPE(SlotChoice)
 
+enum DialogAction { Escape, Close, NoChoice, MissingId, SameText, ShortList };
+Q_DECLARE_METATYPE(DialogAction)
+
 struct MockObject {
 	CK_OBJECT_CLASS type;
 	QByteArray id;
@@ -32,6 +39,7 @@ Q_DECLARE_METATYPE(Scenario)
 static struct {
 	int sessions, loginChecks, login, generate, create;
 	bool fixedIds, authorized;
+	bool shortList;
 	QByteArray publicId, privateId;
 	Scenario scenario;
 	QList<MockObject> objects;
@@ -62,9 +70,13 @@ static void installMock(CK_FUNCTION_LIST *f)
 			info->serialNumber[0] = '2';
 		if (!calls.fixedIds)
 			return CKR_OK;
+		qstrncpy((char *)info->label, "Lab <A> #12345", sizeof(info->label));
+		if (!info->serialNumber[0])
+			qstrncpy((char *)info->serialNumber, "12345", sizeof(info->serialNumber));
 		qstrncpy((char *)info->manufacturerID, "Yubico (www.yubico.com)",
 				sizeof(info->manufacturerID));
-		qstrncpy((char *)info->model, "YubiKey YK5", sizeof(info->model));
+		qstrncpy((char *)info->model, calls.shortList ? "YubiKey NEO" : "YubiKey YK5",
+				sizeof(info->model));
 		return CKR_OK;
 	};
 	f->C_OpenSession = [](CK_SLOT_ID slot, CK_FLAGS, void *, CK_NOTIFY,
@@ -201,18 +213,24 @@ class test_token : public QObject
 				bool &shown, Scenario scenario = Empty)
 	{
 		QTimer::singleShot(0, observer, [label, reject, &shown, scenario]() {
-			auto *dlg = qobject_cast<QInputDialog *>(QApplication::activeModalWidget());
+			auto *dlg = qobject_cast<QDialog *>(QApplication::activeModalWidget());
 			if (!dlg)
 				return;
-			const auto item = dlg->comboBoxItems().filter(label).value(0);
-			dlg->setTextValue(item);
-			shown = !item.isEmpty() && dlg->textValue() == item;
+			auto *box = dlg->findChild<QComboBox *>("tokenBox");
+			auto *buttons = dlg->findChild<QDialogButtonBox *>();
+			auto *ok = buttons ? buttons->button(QDialogButtonBox::Ok) : nullptr;
+			if (!box || !ok) {
+				dlg->reject();
+				return;
+			}
+			box->setCurrentIndex(box->findText(label, Qt::MatchStartsWith));
+			shown = box->currentIndex() > 0 && ok->isEnabled();
 			// Inject failures only after the selector has populated its list.
 			calls.scenario = scenario;
 			if (reject || !shown)
 				dlg->reject();
 			else
-				dlg->accept();
+				ok->click();
 		});
 	}
 
@@ -322,6 +340,128 @@ private slots:
 		}
 	}
 
+	void tokenName_data()
+	{
+		QTest::addColumn<QByteArray>("label");
+		QTest::addColumn<QByteArray>("model");
+		QTest::addColumn<QByteArray>("serial");
+		QTest::addColumn<QByteArray>("manufacturer");
+		QTest::addColumn<QString>("expected");
+		auto row = [](const char *name, const char *label, const char *model,
+				const char *serial, const char *expected, const char *manufacturer = "Example") {
+			QTest::newRow(name) << QByteArray(label) << QByteArray(model)
+				<< QByteArray(serial) << QByteArray(manufacturer) << QString(expected);
+		};
+		row("all", "Lab", "Card", "42", "Lab (Card) #42");
+		row("embedded", "Lab #42", "Card", "42", "Lab #42 (Card)");
+		row("partial", "Lab #420", "Card", "42", "Lab #420 (Card) #42");
+		row("model-number", "Lab", "Card 42", "42", "Lab (Card 42) #42");
+		row("literal", "Lab #A+B", "Card", "A+B", "Lab #A+B (Card)");
+		row("same-model", "Card", "Card", "", "Card");
+		row("no-label", "", "Card", "42", "Card #42");
+		row("no-model", "Lab", "", "", "Lab");
+		row("manufacturer", "", "", "", "Example");
+		row("unnamed", "", "", "", "Unnamed token", "");
+	}
+
+	void tokenName()
+	{
+		QFETCH(QByteArray, label);
+		QFETCH(QByteArray, model);
+		QFETCH(QByteArray, serial);
+		QFETCH(QByteArray, manufacturer);
+		QFETCH(QString, expected);
+		CK_TOKEN_INFO info{};
+		qstrncpy((char *)info.label, label.constData(), sizeof(info.label));
+		qstrncpy((char *)info.model, model.constData(), sizeof(info.model));
+		qstrncpy((char *)info.serialNumber, serial.constData(), sizeof(info.serialNumber));
+		qstrncpy((char *)info.manufacturerID, manufacturer.constData(), sizeof(info.manufacturerID));
+		QCOMPARE(tkInfo(&info).displayName(), expected);
+	}
+
+	void slotDialog_data()
+	{
+		QTest::addColumn<DialogAction>("action");
+		QTest::newRow("escape") << Escape;
+		QTest::newRow("close") << Close;
+		QTest::newRow("no-choice") << NoChoice;
+		QTest::newRow("missing-id") << MissingId;
+		QTest::newRow("same-text") << SameText;
+		QTest::newRow("four-slots") << ShortList;
+	}
+
+	void slotDialog()
+	{
+		QFETCH(DialogAction, action);
+		pkcs11_lib module(MOCK_PKCS11);
+		QVERIFY(module.isLoaded());
+		installMock(module.ptr());
+		calls = {};
+		calls.fixedIds = calls.authorized = true;
+		calls.shortList = action == ShortList;
+		messages->errors.clear();
+		QObject observer;
+		bool initial = false, token = false, choices = false;
+		QTimer::singleShot(0, &observer, [&]() {
+			auto *dlg = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+			if (!dlg)
+				return;
+			auto *box = dlg->findChild<QComboBox *>("tokenBox");
+			auto *buttons = dlg->findChild<QDialogButtonBox *>();
+			auto *ok = buttons ? buttons->button(QDialogButtonBox::Ok) : nullptr;
+			if (!box || !ok) {
+				dlg->reject();
+				return;
+			}
+			initial = !ok->isEnabled() && !box->currentData().isValid();
+			const QString model = calls.shortList ? "YubiKey NEO" : "YubiKey YK5";
+			for (auto *label : dlg->findChildren<QLabel *>())
+				if (label->text() == "Lab <A> #12345 (" + model + ")")
+					token = label->textFormat() == Qt::PlainText;
+			const int count = calls.shortList ? 4 : 24;
+			choices = box->count() == count + 1 &&
+				box->findText("f9:", Qt::MatchStartsWith) < 0;
+			for (int i = 1; i <= count; ++i) {
+				const QByteArray id(1, char(i));
+				choices &= box->itemData(i).toByteArray() == id &&
+					box->itemText(i).endsWith(QString("(CKA_ID %1)").arg(
+						QString::fromLatin1(id.toHex().toUpper())));
+			}
+			if (action == ShortList || action == NoChoice) {
+				dlg->accept(); // Even programmatic acceptance must require an ID.
+				return;
+			}
+			box->setCurrentIndex(5);
+			if (action == Escape)
+				QTest::keyClick(dlg, Qt::Key_Escape);
+			else if (action == Close)
+				dlg->close();
+			else {
+				if (action == MissingId)
+					box->setItemData(5, QByteArray());
+				if (action == SameText)
+					box->setItemText(5, box->itemText(1));
+				dlg->accept();
+			}
+		});
+		keyjob job("RSA:3072");
+		job.slot = slotid(&module, 1);
+		QVERIFY(!Database.model<db_key>()->newKey(job, "test"));
+		QVERIFY(initial);
+		QVERIFY(token);
+		QVERIFY(choices);
+		QCOMPARE(calls.sessions, 0);
+		QCOMPARE(calls.login, 0);
+		QCOMPARE(calls.loginChecks, int(action == SameText));
+		QCOMPARE(calls.generate, int(action == SameText));
+		if (action == SameText) {
+			QCOMPARE(calls.publicId, QByteArray(1, 5));
+			QCOMPARE(calls.privateId, calls.publicId);
+		} else {
+			QVERIFY(messages->errors.isEmpty());
+		}
+	}
+
 	void binaryId()
 	{
 		pkcs11_lib module(MOCK_PKCS11);
@@ -356,12 +496,12 @@ private slots:
 				QByteArray tag = QByteArray(copy ? "copy-" : "generate-") + name;
 				QTest::newRow(tag.constData()) << copy << s << QString(error) << login;
 			};
-			row("public", Public, "ID 05");
-			row("private", Private, "ID 05");
-			row("certificate", Certificate, "certificate with ID 05");
+			row("public", Public, "key at 82: Retired Key 1 (CKA_ID 05)");
+			row("private", Private, "key at 82: Retired Key 1 (CKA_ID 05)");
+			row("certificate", Certificate, "certificate at 82: Retired Key 1 (CKA_ID 05)");
 			row("session-cert", SessionCertificate, "session certificate");
-			row("after-login", PrivateAfterLogin, "ID 05", true);
-			row("authorized", ChangedWhileAuthorized, "ID 05");
+			row("after-login", PrivateAfterLogin, "82: Retired Key 1 (CKA_ID 05)", true);
+			row("authorized", ChangedWhileAuthorized, "82: Retired Key 1 (CKA_ID 05)");
 			row("token-changed", TokenChanged, "token has changed", true);
 			row("token-removed", TokenRemoved, "CKR_TOKEN_NOT_PRESENT", true);
 			row("init-error", InitError, "C_FindObjectsInit");
@@ -428,6 +568,9 @@ private slots:
 		QCOMPARE(calls.loginChecks, int(login || scenario == ChangedWhileAuthorized));
 		QCOMPARE(passwords->expect_idx, int(login));
 		QVERIFY2(failure.contains(error), qPrintable(failure));
+		QVERIFY(!failure.contains("12345"));
+		if (scenario == SessionCertificate)
+			QVERIFY(failure.contains("82: Retired Key 1 (CKA_ID 05)"));
 		QCOMPARE(done, 0);
 		QVERIFY(keys->getAllKeys().isEmpty());
 		QVERIFY(messages->notices.isEmpty());

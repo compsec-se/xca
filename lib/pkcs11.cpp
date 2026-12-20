@@ -23,6 +23,7 @@
 #include <openssl/opensslv.h>
 #include <openssl/rand.h>
 #include <openssl/evp.h>
+#include <QRegularExpression>
 #include <QThread>
 
 #include "PwDialogCore.h"
@@ -270,6 +271,29 @@ QString pkcs11::tokenLogin(const QString &name, bool so, bool force)
 	return QString(pin);
 }
 
+QString tkInfo::displayName() const
+{
+	const QString tokenLabel = label().simplified();
+	QString name = tokenLabel;
+	const QString type = model().simplified();
+	const QString number = serial().simplified();
+	if (name.isEmpty())
+		name = type;
+	else if (!type.isEmpty() && type != name)
+		name += " (" + type + ")";
+	if (name.isEmpty())
+		name = manufacturerID().simplified();
+
+	// Some providers already include the serial number in the label.
+	if (!number.isEmpty()) {
+		const QRegularExpression serialWord("(?<![a-zA-Z0-9])" +
+				QRegularExpression::escape(number) + "(?![a-zA-Z0-9])");
+		if (!tokenLabel.contains(serialWord))
+			name += " #" + number;
+	}
+	return name.isEmpty() ? QObject::tr("Unnamed token") : name.trimmed();
+}
+
 bool pkcs11::selectToken(slotid *slot, QWidget *w)
 {
 	slotidList p11_slots = getSlotList();
@@ -284,8 +308,7 @@ bool pkcs11::selectToken(slotid *slot, QWidget *w)
 			if (rv == CKR_TOKEN_NOT_PRESENT)
 				continue;
 			slotsWithToken.append(i);
-			slotnames << QString("%1 (#%2)").
-				arg(info.label()).arg(info.serial());
+			slotnames << info.displayName();
 		} catch (errorEx &e) {
 			XCA_WARN(QString("Error: %1").arg(e.getString()));
 		}
@@ -483,7 +506,7 @@ pk11_attr_data pkcs11::findUniqueID(unsigned long oclass) const
 	return id;
 }
 
-void pkcs11::checkFixedKeyId(const pk11_attr_data &id) const
+void pkcs11::checkFixedKeyId(const pk11_attr_data &id, const QString &destination) const
 {
 	// Match the exact ID in this session. A key may have no certificate.
 	for (auto type : {CKO_PUBLIC_KEY, CKO_PRIVATE_KEY, CKO_CERTIFICATE}) {
@@ -492,18 +515,20 @@ void pkcs11::checkFixedKeyId(const pk11_attr_data &id) const
 		if (objectList(atts).isEmpty())
 			continue;
 
-		const QString hex = QString::fromLatin1(id.getData().toHex().toUpper());
+		const QString where = destination.isEmpty() ?
+			QString("CKA_ID %1").arg(QString::fromLatin1(id.getData().toHex().toUpper())) :
+			destination;
 		if (type != CKO_CERTIFICATE)
 			throw errorEx(QObject::tr(
-				"The token already contains a key with ID %1.").arg(hex));
+				"The token already contains a key at %1. Choose another slot.").arg(where));
 
 		// A session certificate may also indicate an existing key.
 		atts << pk11_attr_bool(CKA_TOKEN, true);
 		if (objectList(atts).isEmpty())
 			throw errorEx(QObject::tr(
-				"A session certificate is visible for key ID %1.").arg(hex));
+				"A session certificate is visible at %1. Choose another slot.").arg(where));
 		throw errorEx(QObject::tr(
-			"The token already contains a certificate with ID %1.").arg(hex));
+			"The token already contains a certificate at %1. Choose another slot.").arg(where));
 	}
 }
 
