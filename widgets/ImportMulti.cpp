@@ -209,7 +209,8 @@ void ImportMulti::on_deleteToken_clicked()
 			continue;
 		pki_base *pki = db_base::fromIndex(index);
 		try {
-			pki->deleteFromToken(slot);
+			if (!pki->deleteFromToken(slot))
+				continue;
 			mcont->remFromCont(index);
 			delete pki;
 		} catch (errorEx &err) {

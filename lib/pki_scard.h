@@ -87,7 +87,7 @@ class pki_scard: public pki_key
 		EVP_PKEY *load_pubkey(pkcs11 &p11, CK_OBJECT_HANDLE object) const;
 		void generate(const keyjob &task);
 		void deleteFromToken();
-		void deleteFromToken(const slotid &slot);
+		bool deleteFromToken(const slotid &slot) override;
 		void store_token(const slotid &slot, EVP_PKEY *pkey);
 		int renameOnToken(const slotid &slot, const QString &name);
 		QString getMsg(msg_type msg, int n = 1) const;

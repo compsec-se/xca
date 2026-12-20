@@ -348,7 +348,7 @@ pk11_attlist pki_scard::objectAttributes(bool priv) const
 	return attrs;
 }
 
-void pki_scard::deleteFromToken(const slotid &slot)
+bool pki_scard::deleteFromToken(const slotid &slot)
 {
 	pkcs11 p11;
 	p11.startSession(slot, true);
@@ -356,18 +356,19 @@ void pki_scard::deleteFromToken(const slotid &slot)
 	tkInfo ti = p11.tokenInfo();
 	if (!XCA_YESNO(tr("Delete the private key '%1' from the token '%2 (#%3)' ?").
 			arg(getIntName()).arg(ti.label()).arg(ti.serial())))
-		return;
+		return false;
 
 	if (!p11.tokenLoginForModification())
-		return;
+		return false;
 
 	pk11_attlist atts = objectAttributes(true);
 	QList<CK_OBJECT_HANDLE> priv_objects = p11.objectList(atts);
 	atts = objectAttributes(false);
 	QList<CK_OBJECT_HANDLE> pub_objects = p11.objectList(atts);
 
-	p11.deleteObjects(priv_objects);
-	p11.deleteObjects(pub_objects);
+	int deleted = p11.deleteObjects(priv_objects);
+	deleted += p11.deleteObjects(pub_objects);
+	return deleted > 0;
 }
 
 int pki_scard::renameOnToken(const slotid &slot, const QString &name)

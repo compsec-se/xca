@@ -532,7 +532,7 @@ pk11_attlist pki_x509::objectAttributes()
 	return attrs;
 }
 
-void pki_x509::deleteFromToken(const slotid &slot)
+bool pki_x509::deleteFromToken(const slotid &slot)
 {
 	pkcs11 p11;
 	p11.startSession(slot, true);
@@ -540,18 +540,16 @@ void pki_x509::deleteFromToken(const slotid &slot)
 	pk11_attlist atts = objectAttributes();
 	QList<CK_OBJECT_HANDLE> objs = p11.objectList(atts);
 	if (!objs.count())
-		return;
+		return false;
 
 	tkInfo ti = p11.tokenInfo();
 	if (!XCA_YESNO(tr("Delete the certificate '%1' from the token '%2 (#%3)'?").
 		arg(getIntName()).arg(ti.label()).arg(ti.serial())))
-	{
-		return;
-	}
+		return false;
 	if (!p11.tokenLoginForModification())
-		return;
+		return false;
 
-	p11.deleteObjects(objs);
+	return p11.deleteObjects(objs) > 0;
 }
 
 int pki_x509::renameOnToken(const slotid &slot, const QString &name)

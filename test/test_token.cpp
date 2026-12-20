@@ -12,6 +12,12 @@
 #include "lib/XcaWarningCore.h"
 #include "PwDialogMock.h"
 
+#include <memory>
+#include <QPointer>
+#include "lib/pki_x509.h"
+#include "widgets/ImportMulti.h"
+#include "ui_ImportMulti.h"
+
 char segv_data[1024];
 
 enum SlotChoice { AutomaticId, RejectSlot, Confirm9a, Confirm82 };
@@ -98,6 +104,12 @@ class Notifications : public xcaWarningCore
 {
 public:
 	QStringList errors, notices;
+	int confirmations = 0;
+	QList<bool> answers;
+	bool yesno(const QString &) override
+	{
+		return answers.value(confirmations++, false);
+	}
 	void error(const QString &msg) override { errors << msg; }
 	void information(const QString &msg) override { notices << msg; }
 	void warning(const QString &msg) override { notices << msg; }
@@ -106,13 +118,65 @@ public:
 class CopyFixture : public pki_scard
 {
 public:
-	CopyFixture() : pki_scard("copy")
+	CopyFixture(const QString &id = {}) : pki_scard("copy")
 	{
+		object_id = id;
 		/* store_token reads the RSA parameters from the member key. */
 		EVP_PKEY_free(key);
 		key = EVP_PKEY_Q_keygen(nullptr, nullptr, "RSA", size_t(2048));
 	}
 };
+
+enum class DeleteCase { Decline, CancelPin, NoMatch, SearchError, LoginError,
+			DestroyError, PartialError, Success };
+Q_DECLARE_METATYPE(DeleteCase)
+
+static struct {
+	DeleteCase scenario;
+	CK_OBJECT_HANDLE match;
+	QList<CK_OBJECT_HANDLE> attempts;
+} removal;
+
+static void installDeletionMock(CK_FUNCTION_LIST *f)
+{
+	installMock(f);
+	f->C_GetInfo = [](CK_INFO *info) -> CK_RV {
+		*info = {};
+		return CKR_OK;
+	};
+	f->C_Login = [](CK_SESSION_HANDLE, CK_USER_TYPE, CK_UTF8CHAR_PTR, CK_ULONG) -> CK_RV {
+		calls.login++;
+		return removal.scenario == DeleteCase::LoginError ? CKR_FUNCTION_FAILED : CKR_OK;
+	};
+	f->C_FindObjectsInit = [](CK_SESSION_HANDLE, CK_ATTRIBUTE_PTR attrs,
+				CK_ULONG count) -> CK_RV {
+		if (removal.scenario == DeleteCase::SearchError)
+			return CKR_DEVICE_ERROR;
+		// Use the object class as the mock handle, one match per class.
+		removal.match = 0;
+		if (removal.scenario == DeleteCase::NoMatch)
+			return CKR_OK;
+		for (CK_ULONG i = 0; i < count; ++i)
+			if (attrs[i].type == CKA_CLASS)
+				removal.match = *static_cast<CK_OBJECT_CLASS *>(attrs[i].pValue);
+		return CKR_OK;
+	};
+	f->C_FindObjects = [](CK_SESSION_HANDLE, CK_OBJECT_HANDLE_PTR objects,
+				CK_ULONG maxCount, CK_ULONG_PTR count) -> CK_RV {
+		*count = maxCount && removal.match ? 1 : 0;
+		if (*count)
+			objects[0] = removal.match;
+		removal.match = 0;
+		return CKR_OK;
+	};
+	f->C_DestroyObject = [](CK_SESSION_HANDLE, CK_OBJECT_HANDLE obj) -> CK_RV {
+		removal.attempts << obj;
+		if (removal.scenario == DeleteCase::DestroyError ||
+		    (removal.scenario == DeleteCase::PartialError && obj == CKO_PUBLIC_KEY))
+			return CKR_FUNCTION_FAILED;
+		return CKR_OK;
+	};
+}
 
 class test_token : public QObject
 {
@@ -137,6 +201,136 @@ private slots:
 		Database.close();
 		PwDialogCore::setGui(nullptr);
 		xcaWarning::setGui(nullptr);
+	}
+
+private:
+	void setupDeletion(CK_FUNCTION_LIST *f, DeleteCase scenario)
+	{
+		installDeletionMock(f);
+		calls = {};
+		removal = {};
+		removal.scenario = scenario;
+		messages->errors.clear();
+		messages->notices.clear();
+		messages->confirmations = 0;
+		messages->answers = {scenario != DeleteCase::Decline};
+		auto result = scenario == DeleteCase::CancelPin ? pw_cancel : pw_ok;
+		passwords->setExpectations({new pw_expect("mock", result)});
+	}
+
+private slots:
+	void deletion_data()
+	{
+		QTest::addColumn<bool>("certificate");
+		QTest::addColumn<DeleteCase>("scenario");
+		for (bool cert : {false, true}) {
+			QByteArray prefix = cert ? "cert-" : "key-";
+			QTest::newRow(prefix + "decline") << cert << DeleteCase::Decline;
+			QTest::newRow(prefix + "cancel-pin") << cert << DeleteCase::CancelPin;
+			QTest::newRow(prefix + "no-match") << cert << DeleteCase::NoMatch;
+			QTest::newRow(prefix + "search-error") << cert << DeleteCase::SearchError;
+			QTest::newRow(prefix + "login-error") << cert << DeleteCase::LoginError;
+			QTest::newRow(prefix + "destroy-error") << cert << DeleteCase::DestroyError;
+			QTest::newRow(prefix + "success") << cert << DeleteCase::Success;
+		}
+		QTest::newRow("key-partial-error") << false << DeleteCase::PartialError;
+	}
+
+	void deletion()
+	{
+		QFETCH(bool, certificate);
+		QFETCH(DeleteCase, scenario);
+		pkcs11_lib module(MOCK_PKCS11);
+		QVERIFY(module.isLoaded());
+		setupDeletion(module.ptr(), scenario);
+
+		ImportMulti dialog(nullptr);
+		dialog.tokenInfo(slotid(&module, 1));
+		auto *list = dialog.findChild<QListView *>("listView");
+		auto *button = dialog.findChild<QPushButton *>("deleteToken");
+		QVERIFY(list && button);
+		auto key = std::make_unique<CopyFixture>("1234");
+		QVERIFY(key->getPubKey());
+		QPointer<pki_base> item;
+		if (certificate) {
+			auto cert = std::make_unique<pki_x509>("test");
+			X509 *x = cert->getCert();
+			QVERIFY(X509_set_pubkey(x, key->getPubKey()));
+			QVERIFY(X509_gmtime_adj(X509_getm_notBefore(x), 0));
+			QVERIFY(X509_gmtime_adj(X509_getm_notAfter(x), 3600));
+			QVERIFY(X509_sign(x, key->getPubKey(), EVP_sha256()) > 0);
+			item = cert.release();
+		} else {
+			item = key.release();
+		}
+		dialog.addItem(item);
+		QCOMPARE(dialog.entries(), 1);
+		list->setCurrentIndex(list->model()->index(0, 0));
+		button->click();
+
+		// Certificates are looked up before confirmation, keys after login.
+		const bool lookupFailed = scenario == DeleteCase::NoMatch ||
+					  scenario == DeleteCase::SearchError;
+		const bool prompt = !certificate || !lookupFailed;
+		const bool login = prompt && scenario != DeleteCase::Decline;
+		const bool success = scenario == DeleteCase::Success;
+		const bool destroyError = scenario == DeleteCase::DestroyError ||
+					  scenario == DeleteCase::PartialError;
+		QCOMPARE(messages->confirmations, int(prompt));
+		QCOMPARE(calls.loginChecks, int(login));
+		QCOMPARE(passwords->expect_idx, int(login));
+		QCOMPARE(calls.login, int(login && scenario != DeleteCase::CancelPin));
+		QCOMPARE(calls.sessions, 0);
+		QList<CK_OBJECT_HANDLE> expected;
+		if (destroyError || success) {
+			expected << (certificate ? CKO_CERTIFICATE : CKO_PRIVATE_KEY);
+			if (!certificate && scenario != DeleteCase::DestroyError)
+				expected << CKO_PUBLIC_KEY;
+		}
+		QCOMPARE(removal.attempts, expected);
+		if (scenario == DeleteCase::SearchError)
+			QVERIFY(messages->errors.join(" ").contains("C_FindObjectsInit"));
+		else if (scenario == DeleteCase::LoginError)
+			QVERIFY(messages->errors.join(" ").contains("C_Login"));
+		else if (destroyError)
+			QVERIFY(messages->errors.join(" ").contains("C_DestroyObject"));
+		else
+			QVERIFY(messages->errors.isEmpty());
+		QVERIFY(messages->notices.isEmpty());
+		QCOMPARE(list->model()->rowCount(), success ? 0 : 1);
+		QCOMPARE(item.isNull(), success);
+	}
+
+	void mixedDeletion()
+	{
+		pkcs11_lib module(MOCK_PKCS11);
+		QVERIFY(module.isLoaded());
+		setupDeletion(module.ptr(), DeleteCase::Success);
+		messages->answers = {false, true};
+		ImportMulti dialog(nullptr);
+		dialog.tokenInfo(slotid(&module, 1));
+		dialog.addItem(new CopyFixture("1234"));
+		dialog.addItem(new CopyFixture("5678"));
+		auto *list = dialog.findChild<QListView *>("listView");
+		QVERIFY(list);
+		list->setCurrentIndex(list->model()->index(0, 0));
+		list->selectionModel()->select(list->model()->index(1, 0), QItemSelectionModel::Select);
+		const auto selected = list->selectionModel()->selectedIndexes();
+		QCOMPARE(selected.size(), 2);
+		QPointer<pki_base> first = db_base::fromIndex(selected.first());
+		QPointer<pki_base> second = db_base::fromIndex(selected.last());
+		auto *button = dialog.findChild<QPushButton *>("deleteToken");
+		QVERIFY(button);
+		button->click();
+		QCOMPARE(messages->confirmations, 2);
+		QCOMPARE(calls.login, 1);
+		QCOMPARE(calls.sessions, 0);
+		const QList<CK_OBJECT_HANDLE> expected = {CKO_PRIVATE_KEY, CKO_PUBLIC_KEY};
+		QCOMPARE(removal.attempts, expected);
+		QVERIFY(messages->errors.isEmpty());
+		QVERIFY(first && !second);
+		QCOMPARE(list->model()->rowCount(), 1);
+		QCOMPARE(db_base::fromIndex(list->model()->index(0, 0)), first.data());
 	}
 
 	void operation_data()
