@@ -483,6 +483,30 @@ pk11_attr_data pkcs11::findUniqueID(unsigned long oclass) const
 	return id;
 }
 
+void pkcs11::checkFixedKeyId(const pk11_attr_data &id) const
+{
+	// Match the exact ID in this session. A key may have no certificate.
+	for (auto type : {CKO_PUBLIC_KEY, CKO_PRIVATE_KEY, CKO_CERTIFICATE}) {
+		pk11_attlist atts(id);
+		atts << pk11_attr_ulong(CKA_CLASS, type);
+		if (objectList(atts).isEmpty())
+			continue;
+
+		const QString hex = QString::fromLatin1(id.getData().toHex().toUpper());
+		if (type != CKO_CERTIFICATE)
+			throw errorEx(QObject::tr(
+				"The token already contains a key with ID %1.").arg(hex));
+
+		// A session certificate may also indicate an existing key.
+		atts << pk11_attr_bool(CKA_TOKEN, true);
+		if (objectList(atts).isEmpty())
+			throw errorEx(QObject::tr(
+				"A session certificate is visible for key ID %1.").arg(hex));
+		throw errorEx(QObject::tr(
+			"The token already contains a certificate with ID %1.").arg(hex));
+	}
+}
+
 pk11_attr_data pkcs11::generateKey(QString name, unsigned long mech,
 				unsigned long bits, int nid, const pk11_attr_data &id)
 {
