@@ -9,24 +9,25 @@
 #include <string.h>
 
 #include "base.h"
+#include "func.h"
 #include "XcaProgress.h"
 
 void XcaProgressCmd::stop()
 {
-	puts(" finished.");
+	fputs(" finished.\n", ConsoleOutput::messageStream());
 }
 
 void XcaProgressCmd::start(const QString &what, int)
 {
-	puts("");
-	puts(CCHAR(what));
+	fprintf(ConsoleOutput::messageStream(), "\n%s\n", CCHAR(what));
 }
 
 void XcaProgressCmd::increment()
 {
 	static const char *spinner = "|/-\\";
-	printf("\rGenerating %c ...", spinner[i++%4]);
-	fflush(stdout);
+	FILE *stream = ConsoleOutput::messageStream();
+	fprintf(stream, "\rGenerating %c ...", spinner[i++%4]);
+	fflush(stream);
 }
 
 XcaProgress_i *XcaProgress::progress;

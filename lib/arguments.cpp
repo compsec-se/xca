@@ -59,7 +59,9 @@ const QList<arg_option> arguments::opts = {
 	arg_option("password", "password", required_argument, false, false,
 		"Database password for unlocking the database. See below for password format options."),
 	arg_option("pem", NULL, no_argument, true, false,
-		"Print PEM representation of provided files. Prints only the public part of private keys."),
+		"Print PEM data, including only the public part of private keys. "
+		"When writing PEM to stdout, send notices and progress to stderr. "
+		"Explicitly requested text output still goes to stdout."),
 	arg_option("pem-file", NULL, file_argument, true, false,
 		"Specify a file name for the PEM data. Implies '--pem'."),
 	arg_option("print", NULL, no_argument, true, false,
