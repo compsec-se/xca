@@ -1,0 +1,58 @@
+{
+  "reviewedOn": "2026-12-21",
+  "upstream": "chris2511/xca",
+  "target": "main",
+  "reviewedMain": "3a012485bbbc583f17bf42ec3f8eec41c6a0a9d3",
+  "fork": "compsec-se/xca",
+  "watch": [
+    {
+      "pr": 718,
+      "head": "6f147c9e3a066eb19d3793f8e023b6dd0bfdf063",
+      "affected": [
+        "P1b.2"
+      ],
+      "reason": "Overlapping changes in pki_scard::select_id()"
+    }
+  ],
+  "changes": [
+    {
+      "id": "P1a",
+      "branch": "fix/token-key-cancellation",
+      "commit": "0f6fecb7df44f4a5f6215f573f9e5e701f328b4c",
+      "parent": "3a012485bbbc583f17bf42ec3f8eec41c6a0a9d3",
+      "dependsOn": null,
+      "upstreamPr": 756,
+      "draft": null
+    },
+    {
+      "id": "D1",
+      "branch": "fix/keep-token-rows-on-cancel",
+      "commit": "4ce5552f2379ef143cae663223bb66b29dcfba0d",
+      "parent": "0f6fecb7df44f4a5f6215f573f9e5e701f328b4c",
+      "dependsOn": "P1a",
+      "upstreamPr": null,
+      "draft": "drafts/D1.md",
+      "run": 50651474799
+    },
+    {
+      "id": "P1b.1",
+      "branch": "fix/check-fixed-key-ids",
+      "commit": "8ea40553419a5b7def3dd7652ab78a66a73b1e26",
+      "parent": "0f6fecb7df44f4a5f6215f573f9e5e701f328b4c",
+      "dependsOn": "P1a",
+      "upstreamPr": null,
+      "draft": "drafts/P1b.1.md",
+      "run": 50651474753
+    },
+    {
+      "id": "P1b.2",
+      "branch": "feat/show-token-and-key-id",
+      "commit": "2e0334ac3e6cc82ddb739af53a8c9e5a0f9b4a42",
+      "parent": "8ea40553419a5b7def3dd7652ab78a66a73b1e26",
+      "dependsOn": "P1b.1",
+      "upstreamPr": null,
+      "draft": "drafts/P1b.2.md",
+      "run": 50651474878
+    }
+  ]
+}

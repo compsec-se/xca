@@ -1,0 +1,107 @@
+#Requires -Version 7.2
+<#
+.SYNOPSIS
+Compare the saved XCA review queue with public GitHub data.
+.DESCRIPTION
+Uses anonymous HTTPS GET requests. Does not update the queue, change Git refs,
+submit reviews, start workflows or open pull requests.
+#>
+[CmdletBinding()]
+param([uri]$Proxy)
+
+$ErrorActionPreference = 'Stop'
+$queue = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'queue.json') -Raw | ConvertFrom-Json
+$fork = 'compsec-se/xca'
+$upstream = 'chris2511/xca'
+if ($queue.fork -ne $fork -or $queue.upstream -ne $upstream -or $queue.target -ne 'main') {
+    throw 'Unexpected repository or target.'
+}
+
+function Read-GitHub([string]$Path) {
+    $request = @{
+        Uri = "https://api.github.com/repos/$Path"
+        Headers = @{ Accept = 'application/vnd.github+json'; 'Cache-Control' = 'no-cache' }
+        Method = 'Get'
+        TimeoutSec = 30
+        MaximumRedirection = 0
+    }
+    if ($Proxy) { $request.Proxy = $Proxy }
+    # Emit one record per entry for endpoints that return an array.
+    $result = Invoke-RestMethod @request
+    return $result
+}
+
+function Read-Pull([int]$Number) {
+    $pr = Read-GitHub "$upstream/pulls/$Number"
+    if ($pr.number -ne $Number) { throw "Unexpected response for PR #$Number" }
+    $state = if ($pr.merged) { 'merged' } else { $pr.state }
+    [pscustomobject]@{ Number = $Number; State = $state; Head = $pr.head.sha; Target = $pr.base.ref }
+}
+
+$main = (Read-GitHub "$upstream/branches/main").commit.sha
+if ($main -notmatch '^[0-9a-f]{40}$') { throw 'Cannot identify upstream main.' }
+$branches = @(Read-GitHub "$fork/branches?per_page=100")
+if (!$branches.Count -or $branches.Count -ge 100) { throw 'Check fork branch pagination.' }
+$open = @(Read-GitHub "$upstream/pulls?state=open&per_page=100")
+if ($open.Count -ge 100) { throw 'Check upstream pull request pagination.' }
+$known = @{}
+foreach ($item in $queue.changes) {
+    if ($item.upstreamPr) { $known[$item.id] = Read-Pull $item.upstreamPr }
+}
+$watch = foreach ($link in $queue.watch) {
+    $pr = Read-Pull $link.pr
+    [pscustomobject]@{
+        Number = $pr.Number
+        State = $pr.State
+        HeadChanged = $pr.Head -ne $link.head
+        Affected = $link.affected
+    }
+}
+$changes = foreach ($item in $queue.changes) {
+    $head = ($branches | Where-Object { $_.name -ceq $item.branch }).commit.sha
+    $state = if (!$head) { 'missing' } elseif ($head -ceq $item.commit) { 'pinned' } else { 'changed' }
+    $notes = @()
+    if ($state -ne 'pinned') { $notes += 'Review the fork branch.' }
+    $pr = $known[$item.id]
+    $openPRs = @($open | Where-Object {
+        $_.head.repo.full_name -eq $fork -and $_.head.ref -ceq $item.branch
+    } | ForEach-Object { $_.number })
+    if ($pr -and ($pr.Head -ne $item.commit -or $pr.Target -ne $queue.target)) {
+        $notes += 'The tracked PR has changed.'
+    }
+    if ($openPRs.Count -and !$pr) { $notes += 'An upstream PR exists. Update the queue.' }
+    if ($item.dependsOn) {
+        $parent = $known[$item.dependsOn]
+        if (!$parent -or $parent.State -ne 'merged') {
+            $notes += "Check prerequisite $($item.dependsOn)."
+        } else {
+            $notes += 'Check integration and the three-dot diff before preparing a new branch.'
+        }
+    }
+    foreach ($w in $watch) {
+        if ($item.id -in $w.Affected) { $notes += "Review overlap with #$($w.Number) ($($w.State))." }
+    }
+    $ci = 'untracked'
+    if ($item.run) {
+        $run = Read-GitHub "$fork/actions/runs/$([long]$item.run)"
+        if ($run.head_sha -ne $item.commit -or $run.head_branch -cne $item.branch) {
+            throw "Unexpected workflow revision for $($item.id)"
+        }
+        $ci = if ($run.conclusion) { $run.conclusion } else { $run.status }
+    }
+    [pscustomobject]@{
+        Id = $item.id
+        Branch = $state
+        OpenPRs = $openPRs
+        TrackedPR = $pr
+        PinnedRun = $ci
+        Notes = $notes
+    }
+}
+[pscustomobject]@{
+    CheckedUtc = [DateTime]::UtcNow.ToString('o')
+    Main = $main
+    MainChanged = $main -ne $queue.reviewedMain
+    Watch = @($watch)
+    Changes = $changes
+}
