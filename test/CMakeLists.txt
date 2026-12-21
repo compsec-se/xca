@@ -21,7 +21,13 @@ if(BUILD_TESTING)
   if(ADDRESS_SANITIZER)
     target_link_options(mock_pkcs11 PRIVATE ${ASAN_LIB})
   endif()
-  foreach(target IN ITEMS test_token test_cli_token test_password test_token_retry)
+  # A separate copy of the mock can be loaded by the real CLI child process.
+  add_library(mock_cli_status MODULE EXCLUDE_FROM_ALL test/mock_pkcs11.cpp)
+  set_target_properties(mock_cli_status PROPERTIES CXX_VISIBILITY_PRESET default
+    AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
+  target_compile_definitions(mock_cli_status PRIVATE XCA_CLI_STATUS_MOCK)
+  target_link_libraries(mock_cli_status PRIVATE ${QT}::Core OpenSSL::Crypto ${ASAN_LIB})
+  foreach(target IN ITEMS test_token test_cli_token test_password test_token_retry test_cli_status)
     add_executable(${target} EXCLUDE_FROM_ALL test/${target}.cpp)
     set_target_properties(${target} PROPERTIES MACOSX_BUNDLE FALSE)
     target_link_libraries(${target} PRIVATE ${QT}::Test xcalib)
@@ -35,6 +41,11 @@ if(BUILD_TESTING)
     add_test(NAME ${target} COMMAND ${target})
     set_tests_properties(${target} PROPERTIES LABELS console TIMEOUT 60)
   endforeach()
+  add_dependencies(test_cli_status ${CMAKE_PROJECT_NAME} mock_cli_status)
+  target_compile_definitions(test_cli_status PRIVATE
+    XCA_PROGRAM="$<TARGET_FILE:${CMAKE_PROJECT_NAME}>"
+    CLI_MODULE="$<TARGET_FILE:mock_cli_status>")
+  set_tests_properties(test_cli_status PROPERTIES TIMEOUT 150)
   set_tests_properties(test_token PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
   # windeployqt only deploys the Windows platform plugin next to xca.
   if(WIN32 AND TARGET ${QT}::QOffscreenIntegrationPlugin)
