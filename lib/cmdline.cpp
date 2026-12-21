@@ -135,6 +135,8 @@ int read_cmdline(int argc, char *argv[], bool console_only,
 	if (argc > 0)
 		xca_name = argv[0];
 	arguments cmd_opts(argc, argv);
+	ConsoleOutput output(console_only && cmd_opts.has("pem") &&
+			     !cmd_opts.has("pem-file"));
 	struct PendingPassword {
 		bool deferToGui = false;
 		~PendingPassword()

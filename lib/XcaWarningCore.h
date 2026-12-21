@@ -10,6 +10,7 @@
 
 #include "base.h"
 #include "exception.h"
+#include "func.h"
 #include "x509v3ext.h"
 #include <QSqlError>
 #include <QSqlDatabase>
@@ -45,7 +46,7 @@ class xcaWarningCore : public QObject, public xcaWarning_i
 
   protected:
 	virtual bool print_cmdline(const char *color, const QString &msg,
-				   FILE *stream = stdout);
+				   FILE *stream = ConsoleOutput::messageStream());
 
   public:
 	void information(const QString &msg);
