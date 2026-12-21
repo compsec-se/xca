@@ -34,6 +34,7 @@ class xcaWarningGui : public QObject, public xcaWarning_i
 	void warningv3(const QString &msg, const extList &el);
 	bool yesno(const QString &msg);
 	bool okcancel(const QString &msg);
+	bool retryTokenLookup(const QString &msg) override;
 	void sqlerror(QSqlError err);
 	void error(const QString &msg);
 };

@@ -60,6 +60,11 @@ bool xcaWarningGui::okcancel(const QString &msg)
 		QMessageBox::Ok | QMessageBox::Cancel) == QMessageBox::Ok;
 }
 
+bool xcaWarningGui::retryTokenLookup(const QString &msg)
+{
+	return okcancel(msg);
+}
+
 void xcaWarningGui::sqlerror(QSqlError err)
 {
 	qCritical() << "SQL ERROR:" << err.text();

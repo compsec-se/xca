@@ -590,7 +590,7 @@ bool pki_scard::prepare_card(slotid *slot) const
 		} catch (...) {
 			qDebug() << "find_key_on_card exception";
 		}
-	} while (XCA_OKCANCEL(msg));
+	} while (XCA_RETRY_TOKEN_LOOKUP(msg));
 	return false;
 }
 
