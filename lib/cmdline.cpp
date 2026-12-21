@@ -135,6 +135,10 @@ int read_cmdline(int argc, char *argv[], bool console_only,
 	foreach(QString file, cmd_opts.getFiles()) {
 		qDebug() << "Probe" << file;
 		cmdline_items->probeAnything(file);
+		if (console_only && cmdline_items->isIncomplete()) {
+			XCA_ERROR(QObject::tr("Failed to load all items from '%1'").arg(file));
+			return EXIT_FAILURE;
+		}
 	}
 	QStringList names = cmd_opts["import-names"].split(";");
 	foreach(pki_base *pki, cmdline_items->get()) {
