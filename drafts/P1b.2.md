@@ -23,3 +23,4 @@ The selector conflicts with #718 at `6f147c9e` in `pki_scard::select_id()`. If t
 - Windows x64, Qt 5.15.2. All seven console targets and the offscreen GUI target passed. Mock tests cover four and 24 locations, duplicate display strings, missing IDs, cancellation, token name formatting and conflict text for generation and copy.
 - YubiKey 5, firmware 5.7.4, YKCS11 2.7.3. Verified the initial and cleared selections, Cancel and the occupied RSA-3072 slot 82 warning before authentication. The public key, metadata and certificate object were unchanged.
 - SoftHSM 2.7. Verified token display, automatic ID allocation, RSA-3072 generation and CSR signing. Hardware copy was not tested.
+- [Fork CI](https://github.com/compsec-se/xca/actions/runs/50651474878) passed all four jobs, including the console suite on Windows and Ubuntu with Qt 5.15.2 and on Ubuntu and macOS with Qt 6.10.1.

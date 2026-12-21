@@ -24,3 +24,4 @@ The check applies only where XCA offers fixed key IDs, currently on recognized Y
 - YubiKey 5, firmware 5.7.4, YKCS11 2.7.3. Selecting occupied PIV slot 82 for RSA-3072 stopped before authentication. The public key, metadata and certificate object were unchanged.
 - SoftHSM 2.7. Automatic ID allocation, RSA-3072 generation and CSR verification passed. Copy coverage is limited to the mock provider.
 - Also ran the same targets on a local merge with #718 at `6f147c9e`. They passed. The mock assertions cover the write decision. They do not validate the status labels in #718.
+- [Fork CI](https://github.com/compsec-se/xca/actions/runs/50651474753) passed all four jobs, including the console suite on Windows and Ubuntu with Qt 5.15.2 and on Ubuntu and macOS with Qt 6.10.1.
