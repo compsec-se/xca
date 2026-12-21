@@ -9,9 +9,10 @@
       "pr": 718,
       "head": "6f147c9e3a066eb19d3793f8e023b6dd0bfdf063",
       "affected": [
-        "P1b.2"
+        "P1b.2",
+        "D2.2"
       ],
-      "reason": "Overlapping changes in pki_scard::select_id()"
+      "reason": "P1b.2 changes pki_scard::select_id(). The D2.2 development branch includes P1b.2."
     }
   ],
   "changes": [
@@ -53,6 +54,26 @@
       "upstreamPr": null,
       "draft": "drafts/P1b.2.md",
       "run": 50651474878
+    },
+    {
+      "id": "D2.1",
+      "branch": "fix/default-no-token-deletion",
+      "commit": "be62599e75838e54a3334f7b79f0072d3f5ecd34",
+      "parent": "4ce5552f2379ef143cae663223bb66b29dcfba0d",
+      "dependsOn": "D1",
+      "upstreamPr": null,
+      "draft": "drafts/D2.1.md",
+      "run": 50677789884
+    },
+    {
+      "id": "D2.2",
+      "branch": "fix/clarify-token-deletion",
+      "commit": "5d1d056c5e99046f5945ba657182cf0dcaa4cb13",
+      "parent": "ab8c47c296bc4d7c87caabf9e91d5f114aaeea82",
+      "dependsOn": ["D2.1", "P1b.2"],
+      "upstreamPr": null,
+      "draft": "drafts/D2.2.md",
+      "run": 50677795186
     }
   ]
 }

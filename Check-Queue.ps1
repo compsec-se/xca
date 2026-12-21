@@ -70,13 +70,19 @@ $changes = foreach ($item in $queue.changes) {
         $notes += 'The tracked PR has changed.'
     }
     if ($openPRs.Count -and !$pr) { $notes += 'An upstream PR exists. Update the queue.' }
-    if ($item.dependsOn) {
-        $parent = $known[$item.dependsOn]
-        if (!$parent -or $parent.State -ne 'merged') {
-            $notes += "Check prerequisite $($item.dependsOn)."
-        } else {
-            $notes += 'Check integration and the three-dot diff before preparing a new branch.'
+    $pending = @()
+    foreach ($dependency in $item.dependsOn) {
+        if ($dependency -notin $queue.changes.id -or $dependency -eq $item.id) {
+            throw "Invalid prerequisite $dependency for $($item.id)"
         }
+        $parent = $known[$dependency]
+        if (!$parent -or $parent.State -ne 'merged') {
+            $pending += $dependency
+            $notes += "Check prerequisite $dependency."
+        }
+    }
+    if ($item.dependsOn -and !$pending.Count) {
+        $notes += 'Check integration and the three-dot diff before preparing a new branch.'
     }
     foreach ($w in $watch) {
         if ($item.id -in $w.Affected) { $notes += "Review overlap with #$($w.Number) ($($w.State))." }
@@ -94,6 +100,7 @@ $changes = foreach ($item in $queue.changes) {
         Branch = $state
         OpenPRs = $openPRs
         TrackedPR = $pr
+        PendingPrerequisites = $pending
         PinnedRun = $ci
         Notes = $notes
     }

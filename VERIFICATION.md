@@ -1,6 +1,6 @@
 # Verification notes
 
-[Review queue](README.md) · [D1](drafts/D1.md) · [P1b.1](drafts/P1b.1.md) · [P1b.2](drafts/P1b.2.md)
+[Review queue](README.md) · [D1](drafts/D1.md) · [P1b.1](drafts/P1b.1.md) · [P1b.2](drafts/P1b.2.md) · [D2.1](drafts/D2.1.md) · [D2.2](drafts/D2.2.md)
 
 ## Local builds
 
@@ -11,6 +11,8 @@ Windows x64, MinGW Release, Qt 5.15.2 and SQLite. The console suite includes `te
 | D1 `4ce5552f` | 7/7 | 1/1 | 28/28 | 5/5 |
 | P1b.1 `8ea40553` | 7/7 | 1/1 | 44/44 | 5/5 |
 | P1b.2 `2e0334ac` | 7/7 | 1/1 | 60/60 | 5/5 |
+| D2.1 `be62599e` | 7/7 | 1/1 | 48/48 | 5/5 |
+| D2.2 `5d1d056c` | 7/7 | 1/1 | 112/112 | 5/5 |
 
 An isolated build of D1 combined with both P1b changes passed all 76 token entries. The P1b.1 build with the reviewed previews of #756 and #718 also passed both CTest suites and all 44 token entries. P1b.2 conflicts with that version of #718. No P1b.2 run with #718 is claimed.
 
@@ -37,6 +39,41 @@ YubiKey 5, firmware 5.7.4, YKCS11 2.7.3. The lab database contained an existing 
 | Compared device readings before and after the session | Public key, slot metadata and certificate object matched. The lab copy contained the original and new requests, one token reference and zero software private keys. |
 
 This was a cancellation test. No SO credential was supplied and no hardware deletion was performed. **An already authorized session can proceed without a login prompt.** The mock is the appropriate way to repeat destructive paths, including partial failure. Certificate login cancellation was tested with the mock only. No hardware call trace was collected.
+
+## Token deletion confirmations
+
+### Fork CI
+
+The [CMake workflow](https://github.com/compsec-se/xca/blob/5d1d056c5e99046f5945ba657182cf0dcaa4cb13/.github/workflows/cmake.yaml) runs the console suite, including the PKCS#11 mock. Each link below points to the job that ran the Test step. The standalone GUI suite and the hardware checks ran locally.
+
+| Platform | Qt | [D2.1](https://github.com/compsec-se/xca/actions/runs/50677789884) | [D2.2](https://github.com/compsec-se/xca/actions/runs/50677795186) |
+| --- | --- | --- | --- |
+| Ubuntu | 5.15.2 | [Passed](https://github.com/compsec-se/xca/actions/runs/50677789884/job/156376268250) | [Passed](https://github.com/compsec-se/xca/actions/runs/50677795186/job/156376285091) |
+| Ubuntu | 6.10.1 | [Passed](https://github.com/compsec-se/xca/actions/runs/50677789884/job/156376267971) | [Passed](https://github.com/compsec-se/xca/actions/runs/50677795186/job/156376285175) |
+| macOS | 6.10.1 | [Passed](https://github.com/compsec-se/xca/actions/runs/50677789884/job/156376268310) | [Passed](https://github.com/compsec-se/xca/actions/runs/50677795186/job/156376285309) |
+| Windows | 5.15.2 | [Passed on rerun](https://github.com/compsec-se/xca/actions/runs/50677789884/job/156381330868) | [Passed](https://github.com/compsec-se/xca/actions/runs/50677795186/job/156376285266) |
+
+The [first D2.1 Windows attempt](https://github.com/compsec-se/xca/actions/runs/50677789884/job/156376268251) built successfully. CTest reported a segmentation fault in `test_token` after 0.03 seconds. The other six console targets passed. The log contained no failing Qt Test case or stack trace.
+
+Only the failed Windows job was rerun, with runner diagnostics enabled. All seven targets passed on the same commit, with `test_token` completing in 5.36 seconds. Both attempts used the same Windows runner image version, GNU 16.2.0 and OpenSSL 4.1.1. All seven console targets also passed locally, followed by 20 consecutive successful runs of `test_token` in fresh processes. The cause of the initial crash remains undetermined.
+
+### D2.1 · Default to No
+
+Before the fix, pressing Return in an already authorized mock session triggered two destruction calls for a key pair and one for a certificate. The [dialog tests](https://github.com/compsec-se/xca/blob/be62599e75838e54a3334f7b79f0072d3f5ecd34/test/test_token.cpp#L242) cover focus, the default button, Return, keypad Enter, Escape, window close and deliberate approval. Two additional mixed selections exercise both answer orders. Only Yes authorizes the GUI operation. A separate request to remove a database record can still proceed when token deletion is declined.
+
+On Windows the token suite uses the Windows platform plugin and hides the message boxes. Qt 5.15.2 crashed while displaying a message box with the offscreen plugin on that platform. The token suite uses the offscreen plugin on Linux and macOS.
+
+### D2.2 · Identify the operation, entry and token
+
+The [16 prompt cases](https://github.com/compsec-se/xca/blob/5d1d056c5e99046f5945ba657182cf0dcaa4cb13/test/test_token.cpp#L557) tested keys and certificates with missing fields, similar labels, embedded and distinct serial numbers, multibyte IDs and special characters. The combined test count includes the P1b work. Applying the single D2.2 patch after merging the prerequisites in reverse order reproduced the tested source tree. Both CTest suites and all 112 token entries passed on that independent build.
+
+Supplemental local tests used an already authorized user session on a generic mock provider. It returned two matches per class in separate batches. Initial Return requested no destruction. Explicit Yes requested all four key objects in private-before-public order or both certificate copies. These supplemental cases are outside the published test counts.
+
+### Hardware checks for both revisions
+
+The token manager showed five entries on a YubiKey 5 with firmware 5.7.4 and YKCS11 2.7.3. The selected key and certificate belonged to Retired Key 1 in PIV slot `82`. Both revisions showed **No** as the initial default for each question. On D2.2 the token serial appeared once per prompt. The key prompt displayed `CKA_ID 05` and the certificate prompt omitted the key ID.
+
+Each check explicitly clicked No. The five rows remained visible, and the RSA-3072 public key, slot metadata and certificate object matched the pre-test readings. Keyboard actions and approval were exercised with the mock only. No signing or hardware deletion was attempted during these two sessions.
 
 ## Generation, copy and selection
 
