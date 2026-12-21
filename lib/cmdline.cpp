@@ -98,6 +98,35 @@ template <class T> static T *lookup_item(const QString &needle)
 	return NULL;
 }
 
+// Issuance can change the database before the PEM file is written. Keep
+// recovery information even if a later command fails or opening the file throws.
+struct PendingPemExport {
+	struct CreatedItem {
+		const db_base *model;
+		const pki_base *item;
+	};
+	QList<CreatedItem> items;
+
+	void complete()
+	{
+		for (const auto &entry : items)
+			entry.model->createSuccess(entry.item);
+		items.clear();
+	}
+
+	~PendingPemExport()
+	{
+		for (const auto &entry : items) {
+			XCA_WARN(QObject::tr("PEM file export incomplete. %1 may already be "
+				"stored in the database as item %2. Check the item before "
+				"signing again. To export it, use --select=%2 and "
+				"--pem-file with a new path.")
+				.arg(entry.item->getTypeString(),
+					entry.item->getSqlItemId().toString()));
+		}
+	}
+};
+
 int read_cmdline(int argc, char *argv[], bool console_only,
 			pki_multi **_cmdline_items)
 {
@@ -246,6 +275,8 @@ int read_cmdline(int argc, char *argv[], bool console_only,
 		}
 		console_write(stdout, out.join("\n").toUtf8() + '\n');
 	}
+	const bool deferNotice = console_only && cmd_opts.has("pem-file");
+	PendingPemExport pendingExport;
 	if (cmd_opts.has("crlgen")) {
 		db_crl *crls = Database.model<db_crl>();
 		db_x509 *certs = Database.model<db_x509>();
@@ -266,9 +297,11 @@ int read_cmdline(int argc, char *argv[], bool console_only,
 			return EXIT_FAILURE;
 		}
 		crljob task(issuer);
-		pki_crl *crl = crls->newCrl(task, cmd_opts["name"]);
+		pki_crl *crl = crls->newCrl(task, cmd_opts["name"], !deferNotice);
 		if (!crl)
 			return EXIT_FAILURE;
+		if (deferNotice)
+			pendingExport.items.append({crls, crl});
 		cmdline_items->append_item(crl);
 	}
 	if (cmd_opts.has("revoke") || cmd_opts.has("unrevoke")) {
@@ -370,9 +403,11 @@ int read_cmdline(int argc, char *argv[], bool console_only,
 				task.notAfterDays = d;
 			}
 			task.copyReqExt = cmd_opts.has("copy-req-ext");
-			pki_x509 *cert = certs->newCert(task, cmd_opts["name"]);
+			pki_x509 *cert = certs->newCert(task, cmd_opts["name"], !deferNotice);
 			if (!cert)
 				return EXIT_FAILURE;
+			if (deferNotice)
+				pendingExport.items.append({certs, cert});
 			cmdline_items->append_item(cert);
 		}
 	}
@@ -403,9 +438,15 @@ int read_cmdline(int argc, char *argv[], bool console_only,
 			pki->print(bba, pki_base::print_coloured);
 		if (cmd_opts.has("text"))
 			pki->print(bba, pki_base::print_openssl_txt);
-		if (cmd_opts.has("pem-file"))
+		if (cmd_opts.has("pem-file")) {
+			const int before = bbafile.size();
 			pki->print(bbafile, pki_base::print_pem);
-		else if (cmd_opts.has("pem"))
+			if (bbafile.size() == before &&
+			    (pki->getType() == x509 || pki->getType() == revocation)) {
+				XCA_ERROR(QObject::tr("Failed to encode PEM data"));
+				return EXIT_FAILURE;
+			}
+		} else if (cmd_opts.has("pem"))
 			pki->print(bba, pki_base::print_pem);
 	}
 	if (bba.size() > 0)
@@ -421,6 +462,11 @@ int read_cmdline(int argc, char *argv[], bool console_only,
 			return EXIT_FAILURE;
 		}
 		f.close();
+		if (f.error() != QFileDevice::NoError) {
+			XCA_ERROR(QObject::tr("Failed to close PEM file '%1'").arg(filename));
+			return EXIT_FAILURE;
+		}
+		pendingExport.complete();
 	}
 	if (cmd_opts.has("import")) {
 		Database.insert(cmdline_items);

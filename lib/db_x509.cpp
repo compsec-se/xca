@@ -543,7 +543,7 @@ pki_x509 *db_x509::newCert(NewX509 *dlg)
     return cert;
 }
 
-pki_x509 *db_x509::newCert(const signjob &task, const QString &name)
+pki_x509 *db_x509::newCert(const signjob &task, const QString &name, bool notify)
 {
 	pki_x509 *cert = NULL;
 	pki_x509req *req = task.req;
@@ -593,7 +593,8 @@ pki_x509 *db_x509::newCert(const signjob &task, const QString &name)
 	cert->pkiSource = generated;
 
 	cert = dynamic_cast<pki_x509 *>(insert(cert));
-	createSuccess(cert);
+	if (notify)
+		createSuccess(cert);
 	if (cert)
 		markRequestSigned(req, cert);
 	TransCommit();
