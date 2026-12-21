@@ -27,6 +27,7 @@
 #include <openssl/bn.h>
 #include <openssl/core_names.h>
 #include <openssl/param_build.h>
+#include <memory>
 
 void pki_scard::init(void)
 {
@@ -742,29 +743,24 @@ QString pki_scard::getTypeString(void) const
 EVP_PKEY *pki_scard::decryptKey() const
 {
 	slotid slot_id;
-	QString key_id;
 
 	if (!prepare_card(&slot_id))
 		throw errorEx(tr("Failed to find the key on the token"));
 
-	pkcs11 *p11 = new pkcs11();
+	auto p11 = std::make_unique<pkcs11>();
 	p11->startSession(slot_id);
-	if (p11->tokenLogin(card_label, false).isNull()) {
-		delete p11;
+	if (p11->tokenLogin(card_label, false).isNull())
 		throw errorEx(tr("Invalid Pin for the token"));
-	}
 	pk11_attlist atts = objectAttributes(true);
 	QList<CK_OBJECT_HANDLE> priv_objects = p11->objectList(atts);
-	if (priv_objects.count() != 1) {
-		delete p11;
+	if (priv_objects.count() != 1)
 		throw errorEx(tr("Failed to find the key on the token"));
-	}
 	EVP_PKEY *pkey = p11->getPrivateKey(key, priv_objects[0]);
 
-	if (!pkey) {
-		delete p11;
+	if (!pkey)
 		throw errorEx(tr("Failed to initialize the key on the token"));
-	}
+	// The key callbacks own the session after successful setup.
+	p11.release();
 	pki_openssl_error();
 	return pkey;
 }

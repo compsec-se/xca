@@ -517,13 +517,11 @@ void XcaTreeView::exportItems(const QModelIndexList &indexes)
 				}
 				for (QModelIndex idx : indexes) {
 					pki_base *pki = db_base::fromIndex(idx);
-					// Will be cleared by PwDialogCore
-					PwDialogCore::cmdline_passwd = pass;
+					PwDialogCore::ExportPassword exportPassword(pass);
 					QString fn = pki->get_dump_filename(fname,
 							QString(".%1").arg(xport->extension));
 					exportItems(QModelIndexList() << idx, fn, xport);
 				}
-				PwDialogCore::cmdline_passwd.cleanse();
 			} else {
 				exportItems(indexes, fname, xport);
 			}
