@@ -354,7 +354,8 @@ bool pki_scard::deleteFromToken(const slotid &slot)
 	p11.startSession(slot, true);
 
 	tkInfo ti = p11.tokenInfo();
-	if (!XCA_YESNO(tr("Delete the private key '%1' from the token '%2 (#%3)' ?").
+	if (!XCA_CONFIRM_TOKEN_DELETION(
+			tr("Delete the private key '%1' from the token '%2 (#%3)' ?").
 			arg(getIntName()).arg(ti.label()).arg(ti.serial())))
 		return false;
 

@@ -17,6 +17,7 @@
 #define XCA_INFO(msg) xcaWarning::information(msg)
 #define XCA_WARN(msg) xcaWarning::warning(msg)
 #define XCA_YESNO(msg) xcaWarning::yesno(msg)
+#define XCA_CONFIRM_TOKEN_DELETION(msg) xcaWarning::confirmTokenDeletion(msg)
 #define XCA_OKCANCEL(msg) xcaWarning::okcancel(msg)
 #define XCA_ERROR(err) xcaWarning::error(err)
 #define XCA_SQLERROR(err) xcaWarning::sqlerror(err)
@@ -29,6 +30,10 @@ class xcaWarning_i
 	virtual void warning(const QString &msg) = 0;
 	virtual void warningv3(const QString &msg, const extList &el) = 0;
 	virtual bool yesno(const QString &msg) = 0;
+	virtual bool confirmTokenDeletion(const QString &msg)
+	{
+		return yesno(msg);
+	}
 	virtual bool okcancel(const QString &msg) = 0;
 	virtual void sqlerror(QSqlError err) = 0;
 	virtual void error(const QString &msg) = 0;
@@ -76,6 +81,10 @@ class xcaWarning
 	static bool yesno(const QString &msg)
 	{
 		return gui->yesno(msg);
+	}
+	static bool confirmTokenDeletion(const QString &msg)
+	{
+		return gui->confirmTokenDeletion(msg);
 	}
 	static bool okcancel(const QString &msg)
 	{

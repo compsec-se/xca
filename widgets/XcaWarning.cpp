@@ -54,6 +54,15 @@ bool xcaWarningGui::yesno(const QString &msg)
 		QMessageBox::Yes | QMessageBox::No) == QMessageBox::Yes;
 }
 
+bool xcaWarningGui::confirmTokenDeletion(const QString &msg)
+{
+	xcaWarningBox box(nullptr, msg, QMessageBox::Question);
+	box.setStandardButtons(QMessageBox::Yes | QMessageBox::No);
+	box.setDefaultButton(QMessageBox::No);
+	box.setEscapeButton(QMessageBox::No);
+	return box.exec() == QMessageBox::Yes;
+}
+
 bool xcaWarningGui::okcancel(const QString &msg)
 {
 	return showBox(msg, QMessageBox::Warning,

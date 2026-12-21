@@ -9,7 +9,7 @@
 #include "lib/database_model.h"
 #include "lib/db_key.h"
 #include "lib/pki_scard.h"
-#include "lib/XcaWarningCore.h"
+#include "widgets/XcaWarning.h"
 #include "PwDialogMock.h"
 
 #include <memory>
@@ -131,6 +131,9 @@ enum class DeleteCase { Decline, CancelPin, NoMatch, SearchError, LoginError,
 			DestroyError, PartialError, Success };
 Q_DECLARE_METATYPE(DeleteCase)
 
+enum class DeleteAction { Return, Enter, Escape, Close, No, Yes, KeyboardYes };
+Q_DECLARE_METATYPE(DeleteAction)
+
 static struct {
 	DeleteCase scenario;
 	CK_OBJECT_HANDLE match;
@@ -183,7 +186,8 @@ class test_token : public QObject
 	Q_OBJECT
 	QTemporaryDir dir;
 	PwDialogMock *passwords = new PwDialogMock;
-	Notifications *messages = new Notifications;
+	QPointer<Notifications> messages = new Notifications;
+	QList<DeleteAction> actions;
 
 private slots:
 	void initTestCase()
@@ -218,6 +222,89 @@ private:
 		passwords->setExpectations({new pw_expect("mock", result)});
 	}
 
+	void addDeletionItem(ImportMulti &dialog, bool certificate)
+	{
+		auto key = std::make_unique<CopyFixture>("1234");
+		QVERIFY(key->getPubKey());
+		if (!certificate) {
+			dialog.addItem(key.release());
+			return;
+		}
+		auto cert = std::make_unique<pki_x509>("test");
+		X509 *x = cert->getCert();
+		QVERIFY(X509_set_pubkey(x, key->getPubKey()));
+		QVERIFY(X509_gmtime_adj(X509_getm_notBefore(x), 0));
+		QVERIFY(X509_gmtime_adj(X509_getm_notAfter(x), 3600));
+		QVERIFY(X509_sign(x, key->getPubKey(), EVP_sha256()) > 0);
+		dialog.addItem(cert.release());
+	}
+
+	void answerDeletion(QMessageBox *box)
+	{
+		// A failed assertion or an ignored key must not block the modal loop.
+		QTimer::singleShot(1500, box, [box]() {
+			box->reject();
+			QFAIL("Token deletion question did not close");
+		});
+		QVERIFY(!actions.isEmpty());
+		auto *no = box->button(QMessageBox::No);
+		auto *yes = box->button(QMessageBox::Yes);
+		auto *focus = box->focusWidget();
+		QVERIFY(no && yes);
+		QVERIFY(box->defaultButton() == no);
+		QVERIFY(focus == no);
+		QVERIFY(box->escapeButton() == no);
+		QCOMPARE(box->textFormat(), Qt::PlainText);
+		switch (actions.takeFirst()) {
+		case DeleteAction::Return:
+			QTest::keyClick(focus, Qt::Key_Return);
+			break;
+		case DeleteAction::Enter:
+			QTest::keyClick(focus, Qt::Key_Enter, Qt::KeypadModifier);
+			break;
+		case DeleteAction::Escape:
+			QTest::keyClick(focus, Qt::Key_Escape);
+			break;
+		case DeleteAction::Close:
+			box->close();
+			break;
+		case DeleteAction::No:
+			no->click();
+			break;
+		case DeleteAction::Yes:
+			yes->click();
+			break;
+		case DeleteAction::KeyboardYes:
+			yes->setFocus(Qt::TabFocusReason);
+			QCOMPARE(box->focusWidget(), yes);
+			QTest::keyClick(yes, Qt::Key_Space);
+			break;
+		}
+	}
+
+	bool eventFilter(QObject *obj, QEvent *event) override
+	{
+		auto *box = qobject_cast<QMessageBox *>(obj);
+		if (box && event->type() == QEvent::Polish)
+			box->setAttribute(Qt::WA_DontShowOnScreen);
+		if (box && event->type() == QEvent::Show)
+			QTimer::singleShot(0, box, [this, box]() { answerDeletion(box); });
+		return false;
+	}
+
+	void clickDelete(QPushButton *button, const QList<DeleteAction> &answers)
+	{
+		actions = answers;
+		// setGui owns and deletes the previous handler.
+		xcaWarning::setGui(new xcaWarningGui);
+		qApp->installEventFilter(this);
+		button->click();
+		qApp->removeEventFilter(this);
+		messages = new Notifications;
+		xcaWarning::setGui(messages);
+		QVERIFY(actions.isEmpty());
+	}
+
 private slots:
 	void deletion_data()
 	{
@@ -249,23 +336,11 @@ private slots:
 		auto *list = dialog.findChild<QListView *>("listView");
 		auto *button = dialog.findChild<QPushButton *>("deleteToken");
 		QVERIFY(list && button);
-		auto key = std::make_unique<CopyFixture>("1234");
-		QVERIFY(key->getPubKey());
-		QPointer<pki_base> item;
-		if (certificate) {
-			auto cert = std::make_unique<pki_x509>("test");
-			X509 *x = cert->getCert();
-			QVERIFY(X509_set_pubkey(x, key->getPubKey()));
-			QVERIFY(X509_gmtime_adj(X509_getm_notBefore(x), 0));
-			QVERIFY(X509_gmtime_adj(X509_getm_notAfter(x), 3600));
-			QVERIFY(X509_sign(x, key->getPubKey(), EVP_sha256()) > 0);
-			item = cert.release();
-		} else {
-			item = key.release();
-		}
-		dialog.addItem(item);
+		addDeletionItem(dialog, certificate);
 		QCOMPARE(dialog.entries(), 1);
 		list->setCurrentIndex(list->model()->index(0, 0));
+		QPointer<pki_base> item = db_base::fromIndex(list->currentIndex());
+		QVERIFY(item);
 		button->click();
 
 		// Certificates are looked up before confirmation, keys after login.
@@ -301,12 +376,84 @@ private slots:
 		QCOMPARE(item.isNull(), success);
 	}
 
-	void mixedDeletion()
+	void deleteDialog_data()
 	{
+		using Action = DeleteAction;
+		QTest::addColumn<bool>("certificate");
+		QTest::addColumn<Action>("action");
+		QTest::addColumn<bool>("authorized");
+		for (bool cert : {false, true}) {
+			QByteArray prefix = cert ? "cert-" : "key-";
+			QTest::newRow(prefix + "return") << cert << Action::Return << false;
+			QTest::newRow(prefix + "enter") << cert << Action::Enter << false;
+			QTest::newRow(prefix + "escape") << cert << Action::Escape << false;
+			QTest::newRow(prefix + "close") << cert << Action::Close << false;
+			QTest::newRow(prefix + "no") << cert << Action::No << false;
+			QTest::newRow(prefix + "yes") << cert << Action::Yes << false;
+			QTest::newRow(prefix + "keyboard-yes") << cert << Action::KeyboardYes << false;
+			QTest::newRow(prefix + "return-so") << cert << Action::Return << true;
+			QTest::newRow(prefix + "yes-so") << cert << Action::Yes << true;
+		}
+	}
+
+	void deleteDialog()
+	{
+		QFETCH(bool, certificate);
+		QFETCH(DeleteAction, action);
+		QFETCH(bool, authorized);
 		pkcs11_lib module(MOCK_PKCS11);
 		QVERIFY(module.isLoaded());
 		setupDeletion(module.ptr(), DeleteCase::Success);
-		messages->answers = {false, true};
+		// The fixed-ID mock supports a session already logged in as SO.
+		calls.fixedIds = authorized;
+		calls.authorized = authorized;
+
+		ImportMulti dialog(nullptr);
+		dialog.tokenInfo(slotid(&module, 1));
+		auto *list = dialog.findChild<QListView *>("listView");
+		auto *button = dialog.findChild<QPushButton *>("deleteToken");
+		QVERIFY(list && button);
+		addDeletionItem(dialog, certificate);
+		QCOMPARE(dialog.entries(), 1);
+		list->setCurrentIndex(list->model()->index(0, 0));
+		QPointer<pki_base> item = db_base::fromIndex(list->currentIndex());
+		QVERIFY(item);
+
+		clickDelete(button, {action});
+		const bool approved = action == DeleteAction::Yes ||
+				      action == DeleteAction::KeyboardYes;
+		QCOMPARE(calls.sessions, 0);
+		QList<CK_OBJECT_HANDLE> expected;
+		if (approved && certificate)
+			expected << CKO_CERTIFICATE;
+		else if (approved)
+			expected << CKO_PRIVATE_KEY << CKO_PUBLIC_KEY;
+		QCOMPARE(removal.attempts, expected);
+		QCOMPARE(calls.loginChecks, int(approved));
+		QCOMPARE(passwords->expect_idx, int(approved && !authorized));
+		QCOMPARE(calls.login, int(approved && !authorized));
+		QCOMPARE(list->model()->rowCount(), approved ? 0 : 1);
+		QCOMPARE(item.isNull(), approved);
+		if (!approved)
+			QCOMPARE(db_base::fromIndex(list->currentIndex()), item.data());
+	}
+
+	void mixedDeletion_data()
+	{
+		QTest::addColumn<bool>("interactive");
+		QTest::addColumn<bool>("approveFirst");
+		QTest::newRow("mock") << false << false;
+		QTest::newRow("return-yes") << true << false;
+		QTest::newRow("yes-return") << true << true;
+	}
+
+	void mixedDeletion()
+	{
+		QFETCH(bool, interactive);
+		QFETCH(bool, approveFirst);
+		pkcs11_lib module(MOCK_PKCS11);
+		QVERIFY(module.isLoaded());
+		setupDeletion(module.ptr(), DeleteCase::Success);
 		ImportMulti dialog(nullptr);
 		dialog.tokenInfo(slotid(&module, 1));
 		dialog.addItem(new CopyFixture("1234"));
@@ -317,20 +464,30 @@ private slots:
 		list->selectionModel()->select(list->model()->index(1, 0), QItemSelectionModel::Select);
 		const auto selected = list->selectionModel()->selectedIndexes();
 		QCOMPARE(selected.size(), 2);
-		QPointer<pki_base> first = db_base::fromIndex(selected.first());
-		QPointer<pki_base> second = db_base::fromIndex(selected.last());
+		QPointer<pki_base> kept = db_base::fromIndex(selected.at(approveFirst ? 1 : 0));
+		QPointer<pki_base> removed = db_base::fromIndex(selected.at(approveFirst ? 0 : 1));
+		QVERIFY(kept && removed);
 		auto *button = dialog.findChild<QPushButton *>("deleteToken");
 		QVERIFY(button);
-		button->click();
-		QCOMPARE(messages->confirmations, 2);
+		if (!interactive) {
+			messages->answers = {false, true};
+			button->click();
+			QCOMPARE(messages->confirmations, 2);
+			QVERIFY(messages->errors.isEmpty());
+		} else if (approveFirst) {
+			clickDelete(button, {DeleteAction::Yes, DeleteAction::Return});
+		} else {
+			clickDelete(button, {DeleteAction::Return, DeleteAction::Yes});
+		}
+		QCOMPARE(calls.loginChecks, 1);
+		QCOMPARE(passwords->expect_idx, 1);
 		QCOMPARE(calls.login, 1);
 		QCOMPARE(calls.sessions, 0);
 		const QList<CK_OBJECT_HANDLE> expected = {CKO_PRIVATE_KEY, CKO_PUBLIC_KEY};
 		QCOMPARE(removal.attempts, expected);
-		QVERIFY(messages->errors.isEmpty());
-		QVERIFY(first && !second);
+		QVERIFY(kept && !removed);
 		QCOMPARE(list->model()->rowCount(), 1);
-		QCOMPARE(db_base::fromIndex(list->model()->index(0, 0)), first.data());
+		QCOMPARE(db_base::fromIndex(list->model()->index(0, 0)), kept.data());
 	}
 
 	void operation_data()

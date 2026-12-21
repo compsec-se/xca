@@ -33,6 +33,7 @@ class xcaWarningGui : public QObject, public xcaWarning_i
 	void warning(const QString &msg);
 	void warningv3(const QString &msg, const extList &el);
 	bool yesno(const QString &msg);
+	bool confirmTokenDeletion(const QString &msg) override;
 	bool okcancel(const QString &msg);
 	void sqlerror(QSqlError err);
 	void error(const QString &msg);

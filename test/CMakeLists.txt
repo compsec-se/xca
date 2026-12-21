@@ -32,12 +32,12 @@ if(BUILD_TESTING)
   add_dependencies(test_token mock_pkcs11)
   add_dependencies(tests test_token)
   add_test(NAME test_token COMMAND test_token)
-  set_tests_properties(test_token PROPERTIES LABELS console
-    ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
-  # windeployqt only deploys the Windows platform plugin next to xca.
-  if(WIN32 AND TARGET ${QT}::QOffscreenIntegrationPlugin)
-    set_property(TEST test_token APPEND PROPERTY ENVIRONMENT
-      "QT_QPA_PLATFORM_PLUGIN_PATH=$<TARGET_FILE_DIR:${QT}::QOffscreenIntegrationPlugin>")
+  set_tests_properties(test_token PROPERTIES LABELS console TIMEOUT 60)
+  if(WIN32)
+    # Qt 5.15.2 crashes when showing QMessageBox with the offscreen plugin on Windows.
+    set_property(TEST test_token PROPERTY ENVIRONMENT "QT_QPA_PLATFORM=windows")
+  else()
+    set_property(TEST test_token PROPERTY ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
   endif()
 endif()
 
