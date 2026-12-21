@@ -354,10 +354,21 @@ bool pki_scard::deleteFromToken(const slotid &slot)
 	pkcs11 p11;
 	p11.startSession(slot, true);
 
-	tkInfo ti = p11.tokenInfo();
-	if (!XCA_CONFIRM_TOKEN_DELETION(
-			tr("Delete the private key '%1' from the token '%2 (#%3)' ?").
-			arg(getIntName()).arg(ti.label()).arg(ti.serial())))
+	const tkInfo ti = p11.tokenInfo();
+	QString entry = getIntName().simplified();
+	if (entry.isEmpty())
+		entry = tr("Unnamed key");
+	const QByteArray id = getIdAttr().getData();
+	if (!id.isEmpty())
+		entry = tr("%1 (CKA_ID %2)").arg(entry,
+			QString::fromLatin1(id.toHex().toUpper()));
+
+	const QString question = tr(
+		"Delete all matching private and public keys from token '%1'?\n\n"
+		"Selected entry\n%2\n\n"
+		"You may permanently lose access to the private key and associated certificates.")
+		.arg(ti.displayName(), entry);
+	if (!XCA_CONFIRM_TOKEN_DELETION(question))
 		return false;
 
 	if (!p11.tokenLoginForModification())

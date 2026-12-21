@@ -226,6 +226,8 @@ static struct {
 	DeleteCase scenario;
 	CK_OBJECT_HANDLE match;
 	QList<CK_OBJECT_HANDLE> attempts;
+	CK_TOKEN_INFO token;
+	QStringList questions;
 } removal;
 
 static void installDeletionMock(CK_FUNCTION_LIST *f)
@@ -335,9 +337,9 @@ private:
 		passwords->setExpectations({new pw_expect("mock", result)});
 	}
 
-	void addDeletionItem(ImportMulti &dialog, bool certificate)
+	void addDeletionItem(ImportMulti &dialog, bool certificate, const QString &id = "1234")
 	{
-		auto key = std::make_unique<CopyFixture>("1234");
+		auto key = std::make_unique<CopyFixture>(id);
 		QVERIFY(key->getPubKey());
 		if (!certificate) {
 			dialog.addItem(key.release());
@@ -368,6 +370,7 @@ private:
 		QVERIFY(focus == no);
 		QVERIFY(box->escapeButton() == no);
 		QCOMPARE(box->textFormat(), Qt::PlainText);
+		removal.questions << box->text();
 		switch (actions.takeFirst()) {
 		case DeleteAction::Return:
 			QTest::keyClick(focus, Qt::Key_Return);
@@ -549,6 +552,105 @@ private slots:
 		QCOMPARE(item.isNull(), approved);
 		if (!approved)
 			QCOMPARE(db_base::fromIndex(list->currentIndex()), item.data());
+	}
+
+	void deletionText_data()
+	{
+		QTest::addColumn<bool>("certificate");
+		QTest::addColumn<QByteArray>("label");
+		QTest::addColumn<QByteArray>("model");
+		QTest::addColumn<QByteArray>("serial");
+		QTest::addColumn<QString>("token");
+		QTest::addColumn<QString>("name");
+		QTest::addColumn<QString>("id");
+		QTest::addColumn<QString>("entry");
+		for (bool cert : {false, true}) {
+			auto row = [cert](const char *tag, const char *label, const char *model,
+					const char *serial, const char *token, const char *name,
+					const char *id, const char *entry) {
+				QByteArray prefix = cert ? "cert-" : "key-";
+				QTest::newRow(prefix + tag) << cert << QByteArray(label)
+					<< QByteArray(model) << QByteArray(serial) << QString(token)
+					<< QString::fromUtf8(name) << QString(id) << QString::fromUtf8(entry);
+			};
+			const char *archive = cert ? "Certificate for Archive" : "Public key for Archive";
+			row("embedded", "Lab #42", "Card", "42", "Lab #42 (Card)",
+				archive, "05", archive);
+			row("distinct", "Lab", "Card", "420", "Lab (Card) #420",
+				"Database alias", "000aff", "Database alias");
+			row("similar", "Lab", "Card", "421", "Lab (Card) #421",
+				"Database alias", "000aff", "Database alias");
+			row("partial", "Lab #420", "Card", "42", "Lab #420 (Card) #42",
+				"Archive", "", "Archive");
+			row("model-number", "Lab", "Card 42", "42", "Lab (Card 42) #42",
+				"Archive", "06", "Archive");
+			row("same-model", "Card", "Card", "", "Card",
+				"Archive", "07", "Archive");
+			row("literal", "Lab <%2> #A+B", "", "A+B", "Lab <%2> #A+B",
+				"Café\r\n<b>%1 %2</b>", "00", "Café <b>%1 %2</b>");
+			row("empty", "", "", "", "Unnamed token", " \n ", "0005",
+				cert ? "Unnamed certificate" : "Unnamed key");
+		}
+	}
+
+	void deletionText()
+	{
+		QFETCH(bool, certificate);
+		QFETCH(QByteArray, label);
+		QFETCH(QByteArray, model);
+		QFETCH(QByteArray, serial);
+		QFETCH(QString, token);
+		QFETCH(QString, name);
+		QFETCH(QString, id);
+		QFETCH(QString, entry);
+		pkcs11_lib module(MOCK_PKCS11);
+		QVERIFY(module.isLoaded());
+		setupDeletion(module.ptr(), DeleteCase::Success);
+		auto &info = removal.token;
+		qstrncpy((char *)info.label, label.constData(), sizeof(info.label));
+		qstrncpy((char *)info.model, model.constData(), sizeof(info.model));
+		qstrncpy((char *)info.serialNumber, serial.constData(), sizeof(info.serialNumber));
+		module.ptr()->C_GetTokenInfo = [](CK_SLOT_ID, CK_TOKEN_INFO *out) -> CK_RV {
+			*out = removal.token;
+			return CKR_OK;
+		};
+
+		ImportMulti dialog(nullptr);
+		dialog.tokenInfo(slotid(&module, 1));
+		auto *list = dialog.findChild<QListView *>("listView");
+		auto *button = dialog.findChild<QPushButton *>("deleteToken");
+		QVERIFY(list && button);
+		addDeletionItem(dialog, certificate, id);
+		QCOMPARE(dialog.entries(), 1);
+		list->setCurrentIndex(list->model()->index(0, 0));
+		QPointer<pki_base> item = db_base::fromIndex(list->currentIndex());
+		QVERIFY(item);
+		item->setIntName(name);
+		clickDelete(button, {DeleteAction::No});
+		QVERIFY(item);
+		QCOMPARE(db_base::fromIndex(list->currentIndex()), item.data());
+		QCOMPARE(item->getIntName(), name);
+		if (!certificate)
+			QCOMPARE(static_cast<pki_scard *>(item.data())->getId(), id);
+		QCOMPARE(calls.sessions, 0);
+		QCOMPARE(calls.loginChecks, 0);
+		QCOMPARE(passwords->expect_idx, 0);
+		QCOMPARE(calls.login, 0);
+		QVERIFY(removal.attempts.isEmpty());
+		QCOMPARE(removal.questions.size(), 1);
+		const auto parts = removal.questions.first().split("\n\n");
+		QCOMPARE(parts.size(), 3);
+		const QString action = certificate
+			? "Delete all matching copies of this certificate"
+			: "Delete all matching private and public keys";
+		QCOMPARE(parts[0], action + " from token '" + token + "'?");
+		if (!certificate && !id.isEmpty())
+			entry += " (CKA_ID " + id.toUpper() + ")";
+		QCOMPARE(parts[1], "Selected entry\n" + entry);
+		if (certificate)
+			QVERIFY(parts[2].contains("irreversible"));
+		else
+			QVERIFY(parts[2].contains("permanently lose access to the private key"));
 	}
 
 	void mixedDeletion_data()

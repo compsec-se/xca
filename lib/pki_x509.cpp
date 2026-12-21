@@ -542,10 +542,14 @@ bool pki_x509::deleteFromToken(const slotid &slot)
 	if (!objs.count())
 		return false;
 
-	tkInfo ti = p11.tokenInfo();
-	if (!XCA_CONFIRM_TOKEN_DELETION(
-			tr("Delete the certificate '%1' from the token '%2 (#%3)'?").
-			arg(getIntName()).arg(ti.label()).arg(ti.serial())))
+	const tkInfo ti = p11.tokenInfo();
+	const QString entry = getIntName().simplified();
+	const QString question = tr(
+		"Delete all matching copies of this certificate from token '%1'?\n\n"
+		"Selected entry\n%2\n\n"
+		"This action may be irreversible.")
+		.arg(ti.displayName(), entry.isEmpty() ? tr("Unnamed certificate") : entry);
+	if (!XCA_CONFIRM_TOKEN_DELETION(question))
 		return false;
 	if (!p11.tokenLoginForModification())
 		return false;
