@@ -83,6 +83,7 @@ public:
 	{
 		return ASCIIQSTRING(token_info.serialNumber, 16);
 	}
+	QString displayName() const;
 	bool protAuthPath() const
 	{
 		return !!(token_info.flags & CKF_PROTECTED_AUTHENTICATION_PATH);
@@ -202,6 +203,8 @@ class pkcs11
 			unsigned char *pin, unsigned long pinLen);
 		CK_OBJECT_HANDLE createObject(pk11_attlist &attrs);
 		pk11_attr_data findUniqueID(unsigned long oclass) const;
+		void checkFixedKeyId(const pk11_attr_data &id,
+				const QString &destination = {}) const;
 		pk11_attr_data generateKey(QString name,
 			unsigned long ec_rsa_mech, unsigned long bits, int nid,
 			const pk11_attr_data &id);

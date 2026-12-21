@@ -59,11 +59,9 @@ class keyListItem
 			}
 		}
 #endif
-		printname = QString("%1 #%2 (%3 Key of %4 - %5 bits)").
-			arg(ti.label()).arg(ti.serial()).
-			arg(ktype.name).
-			arg(minKeySize).
-			arg(maxKeySize);
+		printname = QString("%1 (%2 Key of %3 - %4 bits)").
+			arg(ti.displayName(), ktype.name, QString::number(minKeySize),
+				QString::number(maxKeySize));
 		params << ktype;
 		card = true;
 	}

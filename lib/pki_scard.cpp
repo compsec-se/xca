@@ -17,9 +17,10 @@
 #include "XcaProgress.h"
 
 #include "XcaWarningCore.h"
+#include "ui_SelectToken.h"
 
 #include <QThread>
-#include <QInputDialog>
+#include <QPushButton>
 #include <QSharedPointer>
 
 #include <openssl/ec.h>
@@ -399,6 +400,35 @@ int pki_scard::renameOnToken(const slotid &slot, const QString &name)
 	return 1;
 }
 
+struct pki_scard::KeyDestination {
+	pk11_attr_data id;
+	tkInfo token;
+	bool fixed;
+	QString description;
+
+	void check(const pkcs11 &p11) const
+	{
+		if (!fixed)
+			return;
+		const tkInfo current = p11.tokenInfo();
+		if (current.manufacturerID() != token.manufacturerID() ||
+		    current.model() != token.model() ||
+		    current.serial() != token.serial() ||
+		    current.label() != token.label())
+			throw errorEx(pki_scard::tr("The selected token has changed."));
+		p11.checkFixedKeyId(id, description);
+	}
+
+	void authorize(pkcs11 &p11) const
+	{
+		check(p11);
+		if (!p11.tokenLoginForModification())
+			throw errorEx();
+		// Login may reveal private objects hidden during selection.
+		check(p11);
+	}
+};
+
 void pki_scard::store_token(const slotid &slot, EVP_PKEY *pkey)
 {
 	QByteArray ba;
@@ -420,7 +450,8 @@ void pki_scard::store_token(const slotid &slot, EVP_PKEY *pkey)
 		load_token(p11, objs[0]);
 		return;
 	}
-	pk11_attr_data new_id = select_id(p11);
+	const auto destination = select_id(p11);
+	const auto &new_id = destination.id;
 
 	pub_atts << new_id <<
 		pk11_attr_bool(CKA_TOKEN, true) <<
@@ -474,9 +505,7 @@ void pki_scard::store_token(const slotid &slot, EVP_PKEY *pkey)
 
 	}
 
-	if (!p11.tokenLoginForModification())
-		throw errorEx();
-
+	destination.authorize(p11);
 	try {
 		p11.createObject(pub_atts);
 	} catch (errorEx &e) {
@@ -619,32 +648,44 @@ public:
 	}
 };
 
-pk11_attr_data pki_scard::select_id(const pkcs11 &p11) const
+pki_scard::KeyDestination pki_scard::select_id(const pkcs11 &p11) const
 {
-	tkInfo ti = p11.tokenInfo();
-	pk11_attr_data new_id(CKA_ID);
+	const tkInfo ti = p11.tokenInfo();
+	const auto ids = ti.fixed_ids();
+	if (ids.isEmpty())
+		return { p11.findUniqueID(CKO_PUBLIC_KEY), ti, false, {} };
 
-	QList<QStringList> fixed_ids = ti.fixed_ids();
-	if (fixed_ids.size() > 0) {
-		QMap<QString, unsigned long> map;
-		QStringList items;
-		for (QStringList item : fixed_ids) {
-			items << item[0];
-			map[item[0]] = item[1].toULong();
-		}
-		/* Qt can return the initial item even when the dialog is
-		 * rejected. An empty errorEx unwinds both callers silently. */
-		bool accepted = false;
-		QString idname = QInputDialog::getItem(nullptr, XCA_TITLE,
-			tr("Select Slot of %1").arg(ti.model()),
-			items, 0, false, &accepted);
-		if (!accepted || !map.contains(idname))
-			throw errorEx();
-		new_id.setULong(map[idname]);
-	} else {
-		new_id = p11.findUniqueID(CKO_PUBLIC_KEY);
+	QDialog dialog;
+	Ui::SelectToken ui;
+	ui.setupUi(&dialog);
+	dialog.setWindowTitle(XCA_TITLE);
+	ui.image->setPixmap(QPixmap(":scardImg"));
+	ui.TextLabel6->setText(tr("Key destination"));
+	ui.TextLabel1->setTextFormat(Qt::PlainText);
+	ui.TextLabel1->setText(ti.displayName());
+	ui.tokenBox->setAccessibleName(tr("Key slot"));
+	ui.tokenBox->addItem(tr("Select a key slot"));
+	for (const auto &item : ids) {
+		const pk11_attr_data id(CKA_ID, item[1].toULong());
+		const QByteArray bytes = id.getData();
+		ui.tokenBox->addItem(tr("%1 (CKA_ID %2)").arg(item[0],
+			QString::fromLatin1(bytes.toHex().toUpper())), bytes);
 	}
-	return new_id;
+	auto *hint = new QLabel(tr("XCA can only check for visible keys and certificates."), &dialog);
+	ui.verticalLayout->insertWidget(ui.verticalLayout->indexOf(ui.tokenBox) + 1, hint);
+
+	auto *ok = ui.buttonBox->button(QDialogButtonBox::Ok);
+	ok->setEnabled(false);
+	connect(ui.tokenBox, QOverload<int>::of(&QComboBox::currentIndexChanged),
+		ok, [ok, box = ui.tokenBox](int) {
+			ok->setEnabled(!box->currentData().toByteArray().isEmpty());
+		});
+	if (dialog.exec() != QDialog::Accepted)
+		throw errorEx();
+	const QByteArray id = ui.tokenBox->currentData().toByteArray();
+	if (id.isEmpty())
+		throw errorEx();
+	return { pk11_attr_data(CKA_ID, id), ti, true, ui.tokenBox->currentText() };
 }
 
 void pki_scard::generate(const keyjob &task)
@@ -655,13 +696,11 @@ void pki_scard::generate(const keyjob &task)
 	p11.startSession(task.slot, true);
 	p11.getRandom();
 
-	pk11_attr_data new_id = select_id(p11);
-
-	if (!p11.tokenLoginForModification())
-		throw errorEx();
+	const auto destination = select_id(p11);
+	destination.authorize(p11);
 
 	XcaProgress progress;
-	keygenThread kt(task, getIntName(), &p11, new_id);
+	keygenThread kt(task, getIntName(), &p11, destination.id);
 	kt.start();
 	while (!kt.wait(20)) {
 		progress.increment();
