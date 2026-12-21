@@ -13,6 +13,7 @@
 #include "x509v3ext.h"
 #include <QSqlError>
 #include <QSqlDatabase>
+#include <stdio.h>
 
 #define XCA_INFO(msg) xcaWarning::information(msg)
 #define XCA_WARN(msg) xcaWarning::warning(msg)
@@ -48,7 +49,8 @@ class xcaWarningCore : public QObject, public xcaWarning_i
 	Q_OBJECT
 
   protected:
-	virtual bool print_cmdline(const char *color, const QString &msg);
+	virtual bool print_cmdline(const char *color, const QString &msg,
+				   FILE *stream = stdout);
 
   public:
 	void information(const QString &msg);

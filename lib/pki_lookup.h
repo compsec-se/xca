@@ -85,6 +85,13 @@ class pki_lookup
 		return x;
 	}
 
+	// A user-supplied ID may be absent or refer to a different item type.
+	template <class T>
+	T *findPki(quint64 id) const
+	{
+		return id ? dynamic_cast<T *>(lookup.value(id)) : nullptr;
+	}
+
 	template <class T>
 	T *lookupPki(QVariant v) const
 	{

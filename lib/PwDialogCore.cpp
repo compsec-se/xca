@@ -45,7 +45,7 @@ enum open_result PwDialogCore::execute(pass_info *p, Passwd *passwd,
 	if (pwdialog)
 		return pwdialog->execute(p, passwd, write, abort);
 #if !defined(Q_OS_WIN32)
-	console_write(stdout, QString(COL_CYAN "%1\n" COL_LRED "%2:" COL_RESET)
+	console_write(stderr, QString(COL_CYAN "%1\n" COL_LRED "%2:" COL_RESET)
 				.arg(p->getDescription())
 				.arg(QObject::tr("Password")).toUtf8());
 	*passwd = readPass();

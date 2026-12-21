@@ -750,7 +750,7 @@ EVP_PKEY *pki_scard::decryptKey() const
 	auto p11 = std::make_unique<pkcs11>();
 	p11->startSession(slot_id);
 	if (p11->tokenLogin(card_label, false).isNull())
-		throw errorEx(tr("Invalid Pin for the token"));
+		throw errorEx(tr("Token PIN input cancelled"));
 	pk11_attlist atts = objectAttributes(true);
 	QList<CK_OBJECT_HANDLE> priv_objects = p11->objectList(atts);
 	if (priv_objects.count() != 1)
