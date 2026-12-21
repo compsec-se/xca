@@ -17,6 +17,7 @@
 #include "exception.h"
 #include "pass_info.h"
 
+#include <memory>
 #include <openssl/rand.h>
 #include <openssl/err.h>
 #include <openssl/x509_vfy.h>
@@ -667,18 +668,20 @@ bool pki_x509::hasExtension(int nid) const
 
 void pki_x509::sign(pki_key *signkey, const digest &digest)
 {
-	EVP_PKEY *tkey;
 	if (!signkey) {
 		my_error(tr("There is no key for signing !"));
 	}
 	if (!signkey->supportsSigning())
 		throw errorEx(tr("The key '%1' is a key encapsulation key (ML-KEM) "
 			"and cannot be used for signing.").arg(signkey->getIntName()));
-	tkey = signkey->decryptKey();
+	std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> tkey(
+		signkey->decryptKey(), EVP_PKEY_free);
 	pki_openssl_error();
-	X509_sign(cert, tkey, signkey->signingDigest(digest.MD()));
-	pki_openssl_error();
-	EVP_PKEY_free(tkey);
+	// Releasing a token key may clear the OpenSSL error queue.
+	if (!tkey || X509_sign(cert, tkey.get(), signkey->signingDigest(digest.MD())) <= 0) {
+		pki_openssl_error();
+		throw errorEx(tr("Failed to sign the certificate"));
+	}
 	pki_openssl_error();
 }
 
