@@ -105,6 +105,14 @@ int read_cmdline(int argc, char *argv[], bool console_only,
 	if (argc > 0)
 		xca_name = argv[0];
 	arguments cmd_opts(argc, argv);
+	struct PendingPassword {
+		bool deferToGui = false;
+		~PendingPassword()
+		{
+			if (!deferToGui)
+				PwDialogCore::cmdline_passwd.cleanse();
+		}
+	} pending;
 	PwDialogCore::cmdline_passwd = acquire_password(cmd_opts["password"]);
 	Passwd sqlpw = acquire_password(cmd_opts["sqlpass"]);
 
@@ -112,8 +120,8 @@ int read_cmdline(int argc, char *argv[], bool console_only,
 		QString all = cmd_opts["verbose"];
 		debug_info::set_debug(all.isEmpty() ? QString("all") : all);
 	}
-	if (console_only)
-		database_model::open_without_password = true;
+	QScopedValueRollback<bool> restoreOpenMode(database_model::open_without_password,
+						 console_only);
 
 	if (cmd_opts.has("no-native-dialogs"))
 		QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs, true);
@@ -401,6 +409,8 @@ int read_cmdline(int argc, char *argv[], bool console_only,
 		Database.insert(cmdline_items);
 		*_cmdline_items = nullptr;
 	}
+	// GUI startup may open the default database after argument processing.
+	pending.deferToGui = !console_only && !Database.isOpen();
 	return EXIT_SUCCESS;
 }
 

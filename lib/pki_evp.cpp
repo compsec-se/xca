@@ -469,7 +469,7 @@ EVP_PKEY *pki_evp::tryDecryptKey() const
 		ownPassBuf = passwd;
 		while (!validateDatabasePassword(ownPassBuf)) {
 			pass_info p(XCA_TITLE, tr("Please enter the database password for decrypting the key '%1'").arg(getIntName()));
-			ret = PwDialogCore::execute(&p, &ownPassBuf,
+			ret = PwDialogCore::executeDatabase(&p, &ownPassBuf,
 							passHash.isEmpty());
 			if (ret != 1)
 				throw errorEx(tr("Password input aborted"),
@@ -641,7 +641,7 @@ void pki_evp::encryptKey(const char *password)
 			ownPassBuf = passwd;
 			pass_info p(XCA_TITLE, tr("Please enter the database password for encrypting the key"));
 			while (!validateDatabasePassword(ownPassBuf)) {
-				ret = PwDialogCore::execute(&p, &ownPassBuf,
+				ret = PwDialogCore::executeDatabase(&p, &ownPassBuf,
 							passHash.isEmpty());
 				if (ret != 1)
 					throw errorEx("Password input aborted",

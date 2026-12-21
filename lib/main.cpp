@@ -18,6 +18,7 @@
 #include "settings.h"
 #include "pki_multi.h"
 #include "arguments.h"
+#include "PwDialogCore.h"
 #include "pki_export.h"
 #include "debug_info.h"
 #if defined(Q_OS_WIN32)
@@ -177,6 +178,7 @@ int main(int argc, char *argv[])
 				else
 					r = mainwin->setup_open_database();
 
+				PwDialogCore::cmdline_passwd.cleanse();
 				qDebug() << "PWret" << r << pw_cancel << pw_ok;
 				if (r != pw_exit) {
 					mainwin->show();
@@ -192,6 +194,7 @@ int main(int argc, char *argv[])
 	} catch (enum open_result r) {
 		qDebug() << "DB open failed: " << r;
 	}
+	PwDialogCore::cmdline_passwd.cleanse();
 	Database.close();
 
 	delete mainwin;

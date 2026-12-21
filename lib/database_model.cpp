@@ -516,7 +516,7 @@ enum open_result database_model::initPass(const QString &dbName, const QString &
 
 	pki_evp::passHash = passhash;
 	if (pki_evp::passHash.isEmpty()) {
-		result = PwDialogCore::execute(&p, &pki_evp::passwd,true,true);
+		result = PwDialogCore::executeDatabase(&p, &pki_evp::passwd, true, true);
 		if (result != pw_ok)
 			return result;
 		salt = Entropy::makeSalt();
@@ -531,7 +531,7 @@ enum open_result database_model::initPass(const QString &dbName, const QString &
 				XCA_PASSWD_ERROR();
 			p.setTitle(tr("Password"));
 			p.setDescription(tr("Please enter the password for unlocking the database:\n%1").arg(compressFilename(dbName)));
-			result = PwDialogCore::execute(&p, &pki_evp::passwd,
+			result = PwDialogCore::executeDatabase(&p, &pki_evp::passwd,
 						false, true);
 			if (result != pw_ok) {
 				pki_evp::passwd = QByteArray();
