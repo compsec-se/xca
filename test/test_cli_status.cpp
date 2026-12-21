@@ -13,6 +13,8 @@
 #include "lib/PwDialogCore.h"
 #include "lib/XcaWarningCore.h"
 #include "lib/database_model.h"
+#include "lib/db_crl.h"
+#include "lib/exception.h"
 #include "lib/pki_crl.h"
 #include "lib/pki_evp.h"
 #include "lib/pki_multi.h"
@@ -55,7 +57,7 @@ QByteArray contents(const QString &name)
 	return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
 }
 
-enum Outcome { Failure, Query, Certificate, RevocationList, ExportFailure };
+enum Outcome { Failure, Query, Certificate, RevocationList, ExportFailure, CrlGuard };
 }
 
 class test_cli_status : public QObject
@@ -163,6 +165,8 @@ private slots:
 	{
 		Database.close();
 		PwDialogCore::cmdline_passwd.cleanse();
+		qunsetenv("XCA_TEST_SCENARIO");
+		qunsetenv("XCA_TEST_MODULUS");
 	}
 
 	void cleanupTestCase()
@@ -208,6 +212,12 @@ private slots:
 			for (QByteArray mode : {"absent", "no-input", "cancel", "login", "sign"})
 				row(name + mode, job + QStringList{"--pem-file=out.pem"}, Failure, mode);
 			row(name + "sign-stdout", job + QStringList{"--pem"}, Failure, "sign");
+			if (crl) {
+				row("crl-sign-guard-file", job + QStringList{"--pem-file=out.pem"},
+					CrlGuard, "sign");
+				row("crl-sign-guard-stdout", job + QStringList{"--pem"},
+					CrlGuard, "sign");
+			}
 		}
 	}
 
@@ -265,6 +275,10 @@ private slots:
 				QFAIL("Child exceeded time or output budget");
 			}
 		} while (proc.state() != QProcess::NotRunning);
+		if (proc.exitStatus() != QProcess::NormalExit)
+			qInfo("child exit=%d status=%d error=%d out=%d err=%d",
+				proc.exitCode(), int(proc.exitStatus()), int(proc.error()),
+				int(out.size()), int(err.size()));
 		QCOMPARE(proc.exitStatus(), QProcess::NormalExit);
 		QVERIFY(!out.contains(marker) && !err.contains(marker));
 		QVERIFY(!out.contains("synthetic-pin") && !err.contains("synthetic-pin"));
@@ -279,7 +293,8 @@ private slots:
 		const bool crl = options.contains("--crlgen=Issuer");
 		const bool stdoutPem = options.contains("--pem");
 		const bool success = outcome == Certificate || outcome == RevocationList;
-		const bool failed = outcome == Failure || outcome == ExportFailure;
+		const bool guard = outcome == CrlGuard;
+		const bool failed = outcome == Failure || outcome == ExportFailure || guard;
 		const QByteArray pem = stdoutPem ? out : file;
 		bool verified = false, done = false, pemVerified = false, same = false;
 		int signatureBytes = -1;
@@ -371,16 +386,18 @@ private slots:
 		if (calls.count("open") != calls.count("close"))
 			problems << "unbalanced sessions";
 		if (failed) {
-			if (!proc.exitCode())
+			if (!guard && !proc.exitCode())
 				problems << "success status on failure";
-			if (!errError)
+			if (!guard && !errError)
 				problems << "missing stderr diagnostic";
-			if (!out.isEmpty())
+			if (!guard && !out.isEmpty())
 				problems << "unexpected stdout on failure";
+			if (guard && out.contains("Information"))
+				problems << "false success notice";
 			if (QFileInfo::exists(dir.filePath("out.pem")) ||
 					QFileInfo::exists(dir.filePath("missing/out.pem")))
 				problems << "unexpected output file";
-			if (!invalid && outcome == Failure &&
+			if (!invalid && (outcome == Failure || guard) &&
 					(certs || crls || done || number != initialNumber))
 				problems << "unexpected persisted state";
 			if (scenario == "sign" && (certs || crls || !file.isEmpty() ||
@@ -404,6 +421,74 @@ private slots:
 			}
 		}
 		QVERIFY2(problems.isEmpty(), qPrintable(problems.join(", ")));
+	}
+
+	void crlFailureKeepsIssuerState()
+	{
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString db = dir.filePath("issuer.xdb");
+		QVERIFY(QFile::copy(fixture(true), db));
+		QVERIFY(QFile::setPermissions(db, QFileDevice::ReadOwner |
+			QFileDevice::WriteOwner));
+		qputenv("XCA_TEST_SCENARIO", "sign");
+		qputenv("XCA_TEST_MODULUS", modulus);
+		PwDialogCore::cmdline_passwd = marker;
+		Database.open(db);
+		QVERIFY(Database.isOpen());
+		pki_x509 *issuer = nullptr;
+		for (auto *cert : Store.getAll<pki_x509>()) {
+			if (cert->getIntName() == "Issuer")
+				issuer = cert;
+		}
+		QVERIFY(issuer);
+		QCOMPARE(issuer->getCrlNumber().getLong(), initialNumber);
+		crljob task(issuer);
+		auto *crls = Database.model<db_crl>();
+		QVERIFY(crls);
+		auto *created = crls->newCrl(task, QString());
+		qInfo("same-session result=%d crlNo=%ld", created != nullptr,
+			issuer->getCrlNumber().getLong());
+		QVERIFY(created == nullptr);
+		QCOMPARE(issuer->getCrlNumber().getLong(), initialNumber);
+		QVERIFY(Store.getAll<pki_crl>().isEmpty());
+		QSqlQuery query;
+		QVERIFY(query.exec("SELECT crlNo FROM authority"));
+		QVERIFY(query.next());
+		QCOMPARE(query.value(0).toLongLong(), qlonglong(initialNumber));
+		query.finish();
+		Database.close();
+	}
+
+	void crlRequiresPrivateKey()
+	{
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString db = dir.filePath("issuer.xdb");
+		QVERIFY(QFile::copy(fixture(false), db));
+		QVERIFY(QFile::setPermissions(db, QFileDevice::ReadOwner |
+			QFileDevice::WriteOwner));
+		PwDialogCore::cmdline_passwd = marker;
+		Database.open(db);
+		QVERIFY(Database.isOpen());
+		pki_x509 *issuer = nullptr;
+		for (auto *cert : Store.getAll<pki_x509>()) {
+			if (cert->getIntName() == "Issuer")
+				issuer = cert;
+		}
+		QVERIFY(issuer);
+		pki_crl list;
+		list.createCrl("Unsigned", issuer);
+		const digest hash = digest::getDefault();
+		bool rejected = false;
+		try { list.sign(nullptr, hash); } catch (const errorEx &) { rejected = true; }
+		QVERIFY(rejected);
+		QScopedPointer<pki_key> publicKey(issuer->getPubKey());
+		QVERIFY(publicKey && publicKey->isPubKey());
+		rejected = false;
+		try { list.sign(publicKey.data(), hash); } catch (const errorEx &) { rejected = true; }
+		QVERIFY(rejected);
+		Database.close();
 	}
 };
 

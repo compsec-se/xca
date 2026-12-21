@@ -11,6 +11,7 @@
 #include "exception.h"
 #include "database_model.h"
 #include <QDir>
+#include <memory>
 
 pki_crl::pki_crl(const QString &name)
 	:pki_x509name(name)
@@ -239,18 +240,21 @@ bool pki_crl::visible() const
 
 void pki_crl::sign(pki_key *key, const digest &digest)
 {
-	EVP_PKEY *pkey;
 	if (!key || key->isPubKey())
-		return;
-	if (!key->supportsSigning()) {
-		my_error(tr("The key '%1' is a key encapsulation key (ML-KEM) "
+		throw errorEx(tr("No private key available for CRL signing"));
+	if (!key->supportsSigning())
+		throw errorEx(tr("The key '%1' is a key encapsulation key (ML-KEM) "
 			"and cannot be used for signing.").arg(key->getIntName()));
-		return;
-	}
 	X509_CRL_sort(crl);
-	pkey = key->decryptKey();
-	X509_CRL_sign(crl, pkey, key->signingDigest(digest.MD()));
-	EVP_PKEY_free(pkey);
+	std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> pkey(
+		key->decryptKey(), EVP_PKEY_free);
+	pki_openssl_error();
+	if (!pkey)
+		throw errorEx(tr("No private key available for CRL signing"));
+	if (X509_CRL_sign(crl, pkey.get(), key->signingDigest(digest.MD())) <= 0) {
+		pki_openssl_error();
+		throw errorEx(tr("Failed to sign the revocation list"));
+	}
 	pki_openssl_error();
 }
 
