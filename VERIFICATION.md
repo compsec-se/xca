@@ -30,6 +30,7 @@ The [local candidates](LOCAL-WORK.md) below have **no fork CI run**. All results
 | P2a | 20/20 targeted mock outcomes, 9/9 standalone CTest targets and 14/14 on an integrated checkout. No physical-token run. |
 | P4 | 7/7 standalone and 14/14 integrated CTest targets. The GUI test selected RSA 3072 and retained manual size entry. No physical-token run for this change. |
 | P3a | 11/11 standalone and 15/15 integrated CTest targets, including the PKCS#11 context-authentication mock, issuance tests and GUI suite. The mock also signs through OpenSSL's token-key callback. No physical-token or complete GUI/CLI signing run. |
+| P3b.1 | Targeted generation-policy mock passed 1/1; full standalone CTest passed 12/12 targets (11 console and one GUI). A detached combined checkout at `35a4c93d` passed 16/16 targets (15 console and one GUI), including context authentication, generation policy and issuance. The mock checks omitted defaults, one-byte private-template values, provider and firmware checks, and errors without a silent retry. No GUI policy controls, readback, complete GUI/CLI flow, or physical-token run. |
 
 The cross-database checks do not establish crash recovery, power-loss behavior, concurrent issuance or physical-token signing. No raw database, key, credential or device log is included in this branch.
 
