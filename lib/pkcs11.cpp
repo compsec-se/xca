@@ -33,6 +33,14 @@
 #include "ui_SelectToken.h"
 #include <QPushButton>
 
+namespace {
+// YKCS11 pkcs11y.h defines these private-key attributes as CK_BYTE values.
+constexpr CK_ATTRIBUTE_TYPE CKA_YUBICO_TOUCH_POLICY =
+	CKA_VENDOR_DEFINED + 0x59554201UL;
+constexpr CK_ATTRIBUTE_TYPE CKA_YUBICO_PIN_POLICY =
+	CKA_VENDOR_DEFINED + 0x59554202UL;
+}
+
 void waitcursor(int start, int line)
 {
 	qDebug() << "Waitcursor" << (start ? "start" : "end") << line;
@@ -240,19 +248,6 @@ static QDialog *newPinPadBox()
 	l = new QLabel(QObject::tr("Please enter the PIN on the PinPad"));
 	h->addWidget(l);
 	return box;
-}
-
-static bool isYkcs11Piv(const slotid &slot)
-{
-	if (!slot.lib || !slot.p11() || !slot.p11()->C_GetInfo)
-		return false;
-	CK_INFO info{};
-	CK_RV rv;
-	CALL_P11_C(slot.lib, C_GetInfo, &info);
-	return rv == CKR_OK &&
-		UTF8QSTRING(info.manufacturerID, 32) == "Yubico (www.yubico.com)" &&
-		UTF8QSTRING(info.libraryDescription, 32) ==
-			"PKCS#11 PIV Library (SP-800-73)";
 }
 
 bool pkcs11::tokenLoginForModification()
@@ -609,13 +604,45 @@ void pkcs11::checkFixedKeyId(const pk11_attr_data &id, const QString &destinatio
 	}
 }
 
+bool pkcs11::isYkcs11Piv(const slotid &slot)
+{
+	if (!slot.lib || !slot.p11() || !slot.p11()->C_GetInfo)
+		return false;
+	CK_INFO info{};
+	// This can also run in the key generation worker: no QApplication access.
+	CK_RV rv = slot.p11()->C_GetInfo(&info);
+	ign_openssl_error();
+	if (rv != CKR_OK)
+		return false;
+	return UTF8QSTRING(info.manufacturerID, sizeof(info.manufacturerID)) ==
+			"Yubico (www.yubico.com)" &&
+		UTF8QSTRING(info.libraryDescription,
+			sizeof(info.libraryDescription)) ==
+			"PKCS#11 PIV Library (SP-800-73)";
+}
+
+void pkcs11::checkGenerationPolicy(const slotid &slot, const tkInfo &info,
+		const Ykcs11GenerationPolicy &policy)
+{
+	if (!policy.valid())
+		throw errorEx(QObject::tr("Invalid token key policy"));
+	if (!policy.explicitPolicy())
+		return;
+	if (!isYkcs11Piv(slot))
+		throw errorEx(QObject::tr("The selected PKCS#11 module does not support the requested key policy"));
+	if (!policy.supportedByFirmware(info.firmwareVersion()))
+		throw errorEx(QObject::tr("The token firmware does not support the requested key policy"));
+}
+
 pk11_attr_data pkcs11::generateKey(QString name, unsigned long mech,
-				unsigned long bits, int nid, const pk11_attr_data &id)
+				unsigned long bits, int nid, const pk11_attr_data &id,
+				const Ykcs11GenerationPolicy &policy)
 {
 #ifdef OPENSSL_NO_EC
 	(void)nid;
 #endif
 	tkInfo ti = tokenInfo();
+	checkGenerationPolicy(p11slot, ti, policy);
 	CK_RV rv;
 	CK_OBJECT_HANDLE pubkey, privkey, dsa_param_obj;
 	pk11_attlist priv_atts, pub_atts, dsa_param;
@@ -638,6 +665,16 @@ pk11_attr_data pkcs11::generateKey(QString name, unsigned long mech,
 		pk11_attr_bool(CKA_DECRYPT, true) <<
 		pk11_attr_bool(CKA_SIGN, true) <<
 		pk11_attr_bool(CKA_UNWRAP, true);
+	if (policy.pin != Ykcs11GenerationPolicy::Pin::DeviceDefault) {
+		const CK_BYTE value = static_cast<CK_BYTE>(policy.pin);
+		priv_atts << pk11_attr_data(CKA_YUBICO_PIN_POLICY, &value,
+							 sizeof(value));
+	}
+	if (policy.touch != Ykcs11GenerationPolicy::Touch::DeviceDefault) {
+		const CK_BYTE value = static_cast<CK_BYTE>(policy.touch);
+		priv_atts << pk11_attr_data(CKA_YUBICO_TOUCH_POLICY, &value,
+							 sizeof(value));
+	}
 
 	switch (mech) {
 	case CKM_RSA_PKCS_KEY_PAIR_GEN:

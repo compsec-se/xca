@@ -653,7 +653,7 @@ public:
 	{
 		try {
 			id = p11->generateKey(name, task.ktype.mech, task.size,
-						task.ec_nid, id);
+						task.ec_nid, id, task.policy);
 		} catch (errorEx &e) {
 			err = e;
 		}
@@ -703,8 +703,13 @@ pki_scard::KeyDestination pki_scard::select_id(const pkcs11 &p11) const
 void pki_scard::generate(const keyjob &task)
 {
 	pk11_attlist atts;
+	if (!task.policy.valid())
+		throw errorEx(tr("Invalid token key policy"));
 
 	pkcs11 p11;
+	if (task.policy.explicitPolicy())
+		pkcs11::checkGenerationPolicy(task.slot, p11.tokenInfo(task.slot),
+							 task.policy);
 	p11.startSession(task.slot, true);
 	p11.getRandom();
 

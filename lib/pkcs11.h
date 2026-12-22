@@ -15,6 +15,7 @@
 #include <QList>
 
 #include "pk11_attribute.h"
+#include "ykcs11_policy.h"
 #include "func.h"
 
 void waitcursor(int start, int line);
@@ -91,6 +92,10 @@ public:
 	bool tokenInitialized() const
 	{
 		return !!(token_info.flags & CKF_TOKEN_INITIALIZED);
+	}
+	CK_VERSION firmwareVersion() const
+	{
+		return token_info.firmwareVersion;
 	}
 	QString pinInfo() const
 	{
@@ -211,7 +216,11 @@ class pkcs11
 				const QString &destination = {}) const;
 		pk11_attr_data generateKey(QString name,
 			unsigned long ec_rsa_mech, unsigned long bits, int nid,
-			const pk11_attr_data &id);
+			const pk11_attr_data &id,
+			const Ykcs11GenerationPolicy &policy = {});
+		static bool isYkcs11Piv(const slotid &slot);
+		static void checkGenerationPolicy(const slotid &slot,
+			const tkInfo &info, const Ykcs11GenerationPolicy &policy);
 		int deleteObjects(QList<CK_OBJECT_HANDLE> objects);
 		EVP_PKEY *getPrivateKey(EVP_PKEY *pub, CK_OBJECT_HANDLE obj);
 		int encrypt(int flen, const unsigned char *from,
