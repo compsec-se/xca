@@ -225,20 +225,46 @@ static QDialog *newPinPadBox()
 	return box;
 }
 
+static bool isYkcs11Piv(const slotid &slot)
+{
+	if (!slot.lib || !slot.p11() || !slot.p11()->C_GetInfo)
+		return false;
+	CK_INFO info{};
+	CK_RV rv;
+	CALL_P11_C(slot.lib, C_GetInfo, &info);
+	return rv == CKR_OK &&
+		UTF8QSTRING(info.manufacturerID, 32) == "Yubico (www.yubico.com)" &&
+		UTF8QSTRING(info.libraryDescription, 32) ==
+			"PKCS#11 PIV Library (SP-800-73)";
+}
+
 bool pkcs11::tokenLoginForModification()
 {
-	 tkInfo ti = tokenInfo();
-	 return !tokenLogin(ti.label(), ti.need_SO_for_object_mod()).isNull();
+	tkInfo ti = tokenInfo();
+	const bool so = ti.need_SO_for_object_mod();
+	QString prompt;
+	if (so && isYkcs11Piv(p11slot)) {
+		prompt = QObject::tr("Please enter the PIV Management Key for token %1 as hexadecimal text.\n"
+			"If it is PIN-protected, enter the PIV PIN instead.\n"
+			"Do not enter the PUK. Leave the hexadecimal conversion checkbox unchecked.");
+	}
+	return !tokenLoginWithPrompt(ti.label(), so, false, prompt).isNull();
 }
 
 QString pkcs11::tokenLogin(const QString &name, bool so, bool force)
 {
+	return tokenLoginWithPrompt(name, so, force, QString());
+}
+
+QString pkcs11::tokenLoginWithPrompt(const QString &name, bool so,
+		bool force, const QString &prompt)
+{
 	Passwd pin;
 	bool need_login;
 
-	QString text = so ?
+	QString text = prompt.isEmpty() ? (so ?
 		QObject::tr("Please enter the SO PIN (PUK) of the token %1"):
-		QObject::tr("Please enter the PIN of the token %1");
+		QObject::tr("Please enter the PIN of the token %1")) : prompt;
 
 	pass_info p(XCA_TITLE, text.arg(name));
 	p.setPin();

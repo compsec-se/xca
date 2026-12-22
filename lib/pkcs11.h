@@ -153,6 +153,8 @@ class pkcs11
 		CK_SESSION_HANDLE session;
 		CK_OBJECT_HANDLE p11obj;
 		static int pctr;
+		QString tokenLoginWithPrompt(const QString &name, bool so,
+			bool force, const QString &prompt);
 
 	public:
 		static pkcs11_lib_list libraries;

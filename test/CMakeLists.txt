@@ -34,9 +34,24 @@ if(BUILD_TESTING)
   add_test(NAME test_token COMMAND test_token)
   set_tests_properties(test_token PROPERTIES LABELS console
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
+  add_executable(test_management_prompt EXCLUDE_FROM_ALL test/test_management_prompt.cpp)
+  set_target_properties(test_management_prompt PROPERTIES MACOSX_BUNDLE FALSE)
+  target_link_libraries(test_management_prompt PRIVATE ${QT}::Test xcalib)
+  target_link_options(test_management_prompt PRIVATE -pthread)
+  if(APPLE)
+    target_link_libraries(test_management_prompt PRIVATE ${IOKIT_LIBRARY} ${COREFOUNDATION_LIBRARY})
+  endif()
+  target_compile_definitions(test_management_prompt PRIVATE MOCK_PKCS11="$<TARGET_FILE:mock_pkcs11>")
+  add_dependencies(test_management_prompt mock_pkcs11)
+  add_dependencies(tests test_management_prompt)
+  add_test(NAME test_management_prompt COMMAND test_management_prompt)
+  set_tests_properties(test_management_prompt PROPERTIES LABELS console
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
   # windeployqt only deploys the Windows platform plugin next to xca.
   if(WIN32 AND TARGET ${QT}::QOffscreenIntegrationPlugin)
     set_property(TEST test_token APPEND PROPERTY ENVIRONMENT
+      "QT_QPA_PLATFORM_PLUGIN_PATH=$<TARGET_FILE_DIR:${QT}::QOffscreenIntegrationPlugin>")
+    set_property(TEST test_management_prompt APPEND PROPERTY ENVIRONMENT
       "QT_QPA_PLATFORM_PLUGIN_PATH=$<TARGET_FILE_DIR:${QT}::QOffscreenIntegrationPlugin>")
   endif()
 endif()
