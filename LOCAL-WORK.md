@@ -14,6 +14,7 @@ Snapshot of 22 December 2026. The code branches below are **local Git commits on
 | C3.3 · Separate PEM and notices | `fix/isolate-cli-pem-output` `d608d628` | C3.4 `8dcf4120` | C3.4 | Pending |
 | C4 · Commit certificate and CSR state together | `fix/commit-certificate-and-request` `501ba521` | C4 review `f4e06772` | C1–C3 development stack and C4 test baseline | [Draft](drafts/C4.md) |
 | P2a · Clarify YKCS11 management prompt | `fix/clarify-piv-management-login` `c8e5c639` | P1a `0f6fecb7` | P1a | [Draft](drafts/P2a.md) |
+| P3a · Authenticate each token signature when required | `fix/pkcs11-always-authenticate` `6ea0781b` | C1 fix `7fe6f565` | C1 prevents database passwords from reaching token PIN prompts; P1a supplies the mock | [Draft](drafts/P3a.md) |
 | P4 · Offer 3072-bit size | `feat/offer-rsa3072-key-size` `21eec90a` | Upstream `3a012485` | Independent of the token selector and other local fixes | [Draft](drafts/P4.md) |
 
 ## Verification boundary
@@ -21,9 +22,10 @@ Snapshot of 22 December 2026. The code branches below are **local Git commits on
 - C1's 18 frozen PKCS#11 mock cases and C2's 31 frozen retry cases passed. The final C1–C3 stack passed its 38 C3 cases and full local GUI/console suite. The development tips must be split and rechecked before upstream submission.
 - C4 passed 57 Qt issuance outcomes and 13 CTest targets on its standalone local build. A separate integrated build with P2a passed 14 CTest targets. Synthetic CLI issuance passed four scenarios on PostgreSQL 18.7 and three on MariaDB 11.4 through Connector/ODBC 3.2; failures left no partial certificate or CSR update and an explicit retry succeeded. The MariaDB run does not exercise a deferred commit fault.
 - P2a passed 20 targeted mock outcomes and 9 standalone CTest targets. P4 passed 7 standalone CTest targets; each also passed the 14-target integrated suite. P2a and P4 have not been tested on physical hardware.
+- P3a passed 11 standalone and 15 combined CTest targets, including the PKCS#11 mock and GUI suite. The mock covers consecutive signatures, the OpenSSL callback, cancellation, rejected authentication, ordinary keys, malformed attributes, a protected authentication path and separation from the database password. No physical token or complete GUI/CLI signing workflow was used for P3a.
 
 These are local results, not fork CI runs. The integration checkouts combine several development changes and are evidence only. They are not candidates to push or submit as a single PR. Before any fork publication, confirm the current upstream base and review each branch's actual diff. Keep raw logs, disposable databases, downloaded packages, internal network details and identifying token data out of this public documentation branch.
 
 ## Remaining work
 
-Additional CLI follow-ups remain under private review. P2a needs a controlled real-token prompt check before an upstream claim. P1b.2 and D2.2 require reconciliation with [upstream #718](https://github.com/chris2511/xca/pull/718). P3a is tracked separately in the local development plan; the YubiHSM work remains deferred.
+Additional CLI follow-ups remain under private review. P2a and P3a need controlled real-token checks before upstream claims. P1b.2 and D2.2 require reconciliation with [upstream #718](https://github.com/chris2511/xca/pull/718). The YubiHSM work remains deferred.

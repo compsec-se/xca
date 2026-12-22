@@ -29,6 +29,7 @@ The [local candidates](LOCAL-WORK.md) below have **no fork CI run**. All results
 | C4 | Standalone: 13/13 CTest targets and 57/57 Qt issuance outcomes. Integrated checkout: 14/14 CTest targets. Synthetic CLI checks on the integrated executable: PostgreSQL 4/4 and MariaDB via ODBC 3/3. Each injected failure left no partial certificate or CSR update and an explicit retry succeeded. The MariaDB checks confirmed InnoDB for all XCA base tables; only PostgreSQL exercised a deferred commit fault. |
 | P2a | 20/20 targeted mock outcomes, 9/9 standalone CTest targets and 14/14 on an integrated checkout. No physical-token run. |
 | P4 | 7/7 standalone and 14/14 integrated CTest targets. The GUI test selected RSA 3072 and retained manual size entry. No physical-token run for this change. |
+| P3a | 11/11 standalone and 15/15 integrated CTest targets, including the PKCS#11 context-authentication mock, issuance tests and GUI suite. The mock also signs through OpenSSL's token-key callback. No physical-token or complete GUI/CLI signing run. |
 
 The cross-database checks do not establish crash recovery, power-loss behavior, concurrent issuance or physical-token signing. No raw database, key, credential or device log is included in this branch.
 
