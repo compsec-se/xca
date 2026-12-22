@@ -380,7 +380,8 @@ private slots:
 	{
 		QTest::addColumn<QString>("fault");
 		for (const char *name : {"success", "child", "crl", "child-ignored",
-				"crl-ignored", "commit"})
+				"crl-ignored", "commit", "insert-items", "insert-x509super",
+				"insert-certs", "insert-authority"})
 			QTest::newRow(name) << QString::fromLatin1(name);
 	}
 
@@ -411,6 +412,14 @@ private slots:
 		QVERIFY(Database.insert(child));
 		QCOMPARE(child->getSigner(), issuer);
 		const QVariant childId = child->getSqlItemId();
+		x509rev revoked;
+		revoked.setSerial(child->getSerial());
+		revoked.setDate(a1time::now());
+		QVERIFY(revoked.isValid());
+		child->setRevoked(revoked);
+		x509revList oldRevocations(revoked);
+		issuer->mergeRevList(oldRevocations);
+		QCOMPARE(issuer->getRevList().size(), 1);
 
 		auto *list = crls->newCrl(crljob(issuer), "Previous CRL", false);
 		QVERIFY(list);
@@ -432,12 +441,17 @@ private slots:
 		if (fault == "commit") {
 			inject("commit", requestId.toString());
 		} else if (fault != "success") {
-			const QString table = fault.startsWith("child") ? "certs" : "crls";
+			const bool insertion = fault.startsWith("insert-");
+			const QString table = insertion ? fault.mid(7) :
+				(fault.startsWith("child") ? "certs" : "crls");
 			const QVariant target = table == "certs" ? childId : listId;
-			const QString action = fault.endsWith("ignored") ? "IGNORE" :
-				"ABORT, 'Synthetic issuer link failure'";
-			QVERIFY2(q.exec("CREATE TRIGGER reject_link BEFORE UPDATE OF issuer ON " +
-					table + " WHEN OLD.item=" + target.toString() +
+			const QString event = insertion ? "INSERT" : "UPDATE OF issuer";
+			const QString condition = insertion ? QString() :
+				" WHEN OLD.item=" + target.toString();
+			const QString action = insertion || fault.endsWith("ignored") ?
+				"IGNORE" : "ABORT, 'Synthetic issuer link failure'";
+			QVERIFY2(q.exec("CREATE TRIGGER reject_link BEFORE " + event + " ON " +
+					table + condition +
 					" BEGIN SELECT RAISE(" + action + "); END"),
 				qPrintable(q.lastError().text()));
 		}
@@ -457,9 +471,11 @@ private slots:
 		QCOMPARE(Store.getAll<pki_x509>().size(), success ? 3 : 2);
 		QCOMPARE(child->getSigner(), success ? issued : issuer);
 		QCOMPARE(list->getIssuer(), success ? issued : issuer);
+		QVERIFY(child->isRevoked());
 		if (success) {
 			QVERIFY(issued->isCA());
 			QCOMPARE(issued->getSigner(), issuer);
+			QCOMPARE(issued->getRevList().size(), 1);
 		}
 
 		QVERIFY(q.exec("SELECT issuer FROM certs WHERE item=" + childId.toString()));
@@ -487,8 +503,11 @@ private slots:
 		QCOMPARE(issued != nullptr, success);
 		QCOMPARE(child->getSigner(), success ? issued : issuer);
 		QCOMPARE(list->getIssuer(), success ? issued : issuer);
+		QVERIFY(child->isRevoked());
 		QCOMPARE(request->getDone(), success);
 		QCOMPARE(request->getComment() == original, !success);
+		if (success)
+			QCOMPARE(issued->getRevList().size(), 1);
 
 		if (!success) {
 			QSqlQuery drop;
@@ -504,6 +523,8 @@ private slots:
 			QCOMPARE(notices->errors, 0);
 			QCOMPARE(child->getSigner(), issued);
 			QCOMPARE(list->getIssuer(), issued);
+			QVERIFY(child->isRevoked());
+			QCOMPARE(issued->getRevList().size(), 1);
 			QCOMPARE(request->issuedCerts(), 2);
 		}
 	}

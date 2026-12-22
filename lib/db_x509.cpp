@@ -204,20 +204,35 @@ void CertificateLinks::collect(pki_x509 *cert, pki_x509 *issuer, pki_base *root)
 	query.bindValue(2, cert->getSqlItemId());
 	if (!query.exec())
 		throw errorEx(query.lastError());
+	QList<pki_x509 *> candidates;
 	while (query.next()) {
 		auto *other = Store.findPki<pki_x509>(query.value(0).toULongLong());
 		if (!other)
 			throw errorEx(QObject::tr("Certificate issuer link is missing"));
+		candidates << other;
+	}
+	if (query.lastError().isValid())
+		throw errorEx(query.lastError());
+	query.finish();
+	for (auto *other : candidates) {
 		if (!other->compareNameAndKey(cert) ||
 				cert->getNotAfter() < other->getNotAfter())
 			continue;
 		for (auto *child : other->getChildItems())
 			addChild(dynamic_cast<pki_x509 *>(child));
-		revocations.merge(other->getRevList());
+		XSqlQuery revoked;
+		SQL_PREPARE(revoked, "SELECT serial, date, invaldate, crlNo, reasonBit "
+				"FROM revocations WHERE caId=?");
+		revoked.bindValue(0, other->getSqlItemId());
+		if (!revoked.exec())
+			throw errorEx(revoked.lastError());
+		x509revList inherited;
+		while (revoked.next())
+			inherited << x509rev(revoked.record());
+		if (revoked.lastError().isValid())
+			throw errorEx(revoked.lastError());
+		revocations.merge(inherited);
 	}
-	if (query.lastError().isValid())
-		throw errorEx(query.lastError());
-	query.finish();
 	for (auto *item : root->getChildItems()) {
 		auto *child = dynamic_cast<pki_x509 *>(item);
 		if (child && !child->getSigner())
@@ -514,6 +529,28 @@ pki_x509 *db_x509::saveIssued(std::unique_ptr<pki_x509> cert,
 			QSqlError error = cert->insertSql();
 			if (error.isValid())
 				throw errorEx(error);
+			// Some drivers can report a successful statement that inserted
+			// no row. Verify the complete certificate graph before the CSR.
+			XSqlQuery stored;
+			SQL_PREPARE(stored, "SELECT certs.cert FROM items "
+					"JOIN x509super ON x509super.item=items.id "
+					"JOIN certs ON certs.item=items.id "
+					"WHERE items.id=? AND items.del=0");
+			stored.bindValue(0, cert->getSqlItemId());
+			if (!stored.exec() || !stored.first() ||
+					stored.value(0).toByteArray() != cert->i2d_b64())
+				throw errorEx(tr("Failed to store the issued certificate"));
+			if (stored.next() || stored.lastError().isValid())
+				throw errorEx(tr("Duplicate certificate database rows"));
+			stored.finish();
+			if (cert->isCA()) {
+				SQL_PREPARE(stored, "SELECT item FROM authority WHERE item=?");
+				stored.bindValue(0, cert->getSqlItemId());
+				if (!stored.exec() || !stored.first() ||
+						stored.next() || stored.lastError().isValid())
+					throw errorEx(tr("Failed to store certificate authority data"));
+				stored.finish();
+			}
 
 			if (cert->isCA())
 				links.collect(cert.get(), signer, treeItem);
@@ -574,13 +611,15 @@ pki_x509 *db_x509::saveIssued(std::unique_ptr<pki_x509> cert,
 		}
 
 		auto *saved = cert.get();
-		Store.add(saved->getSqlItemId(), saved);
-		cert.release();
-		links.publish(this, saved);
 		if (req) {
 			req->setDone();
 			req->setComment(note);
 			req->resetX509count();
+		}
+		Store.add(saved->getSqlItemId(), saved);
+		cert.release();
+		links.publish(this, saved);
+		if (req) {
 			if (auto *requests = Database.model<db_x509req>()) {
 				emit requests->columnsContentChanged();
 				emit requests->pkiChanged(req);
