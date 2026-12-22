@@ -19,6 +19,12 @@ void test_main::newKey()
 	NewKey *dlg = new NewKey(mainwin, "Alfons");
 	dlg->show();
 	Q_ASSERT(QTest::qWaitForWindowActive(dlg));
+	QVERIFY(dlg->keyLength->isEditable());
+	const int rsa3072 = dlg->keyLength->findText("3072 bit");
+	QVERIFY(rsa3072 >= 0);
+	dlg->keyLength->setCurrentIndex(rsa3072);
+	QCOMPARE(dlg->getKeyJob().ktype.name, "RSA");
+	QCOMPARE(dlg->getKeyJob().size, 3072);
 	dlg->keyLength->setEditText("3012 bit");
 	QCOMPARE(dlg->rememberDefault->isChecked(), false);
 	dlg->rememberDefault->setChecked(true);

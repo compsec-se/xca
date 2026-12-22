@@ -91,7 +91,7 @@ Q_DECLARE_METATYPE(keyListItem);
 NewKey::NewKey(QWidget *parent, const QString &name)
 	:QDialog(parent ? parent : mainwin)
 {
-	static const QList<int> sizeList = { 1024, 2048, 4096, 8192 };
+	static const QList<int> sizeList = { 1024, 2048, 3072, 4096, 8192 };
 	slotidList p11_slots;
 	QList<keyListItem> keytypes;
 
