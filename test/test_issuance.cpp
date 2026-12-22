@@ -10,9 +10,12 @@
 #include <QTest>
 
 #include "lib/XcaWarningCore.h"
+#include "lib/db_crl.h"
 #include "lib/db_x509.h"
+#include "lib/db_x509req.h"
 #include "lib/oid.h"
 #include "lib/pki_evp.h"
+#include "lib/pki_crl.h"
 #include "lib/pki_x509.h"
 #include "lib/pki_x509req.h"
 #include "widgets/MainWindow.h"
@@ -371,6 +374,169 @@ private slots:
 			local ? int(live.comment != original) : -1, saved.certificates,
 			saved.done, saved.comment != original);
 		QVERIFY2(problems.isEmpty(), qPrintable(problems.join(", ")));
+	}
+
+	void issuerLinks_data()
+	{
+		QTest::addColumn<QString>("fault");
+		for (const char *name : {"success", "child", "crl", "child-ignored",
+				"crl-ignored", "commit"})
+			QTest::newRow(name) << QString::fromLatin1(name);
+	}
+
+	void issuerLinks()
+	{
+		QFETCH(QString, fault);
+		const QString folder = root.filePath("links-" + fault);
+		QVERIFY(QDir().mkdir(folder));
+		const QString path = QDir(folder).filePath("links.xdb");
+		QVERIFY(QFile::copy(fixture, path));
+		open(path);
+		auto *certs = Database.model<db_x509>();
+		auto *crls = Database.model<db_crl>();
+		auto *issuer = dynamic_cast<pki_x509 *>(certs->getByName("Issuer"));
+		auto *client = Store.getAll<pki_x509req>().first();
+		QVERIFY(issuer && crls && client);
+
+		auto *child = new pki_x509("Previous child");
+		QScopedPointer<pki_key> clientKey(client->getPubKey());
+		QVERIFY(clientKey);
+		child->setSubject(client->getSubject());
+		child->setIssuer(issuer->getSubject());
+		child->setPubKey(clientKey.data());
+		child->setSerial(a1int(2L));
+		child->setNotBefore(a1time::now());
+		child->setNotAfter(a1time::now().addDays(30));
+		child->sign(issuer->getRefKey(), digest::getDefault());
+		QVERIFY(Database.insert(child));
+		QCOMPARE(child->getSigner(), issuer);
+		const QVariant childId = child->getSqlItemId();
+
+		auto *list = crls->newCrl(crljob(issuer), "Previous CRL", false);
+		QVERIFY(list);
+		QCOMPARE(list->getIssuer(), issuer);
+		const QVariant listId = list->getSqlItemId();
+
+		extList extensions;
+		extensions << x509v3ext(NID_basic_constraints, "critical,CA:TRUE", nullptr);
+		auto *request = new pki_x509req("Renew CA");
+		request->createReq(issuer->getRefKey(), issuer->getSubject(),
+				digest::getDefault(), extensions);
+		QVERIFY(request->verify());
+		request->setComment(original);
+		QVERIFY(Database.insert(request));
+		QCOMPARE(request->issuedCerts(), 1);
+		const QVariant requestId = request->getSqlItemId();
+
+		QSqlQuery q;
+		if (fault == "commit") {
+			inject("commit", requestId.toString());
+		} else if (fault != "success") {
+			const QString table = fault.startsWith("child") ? "certs" : "crls";
+			const QVariant target = table == "certs" ? childId : listId;
+			const QString action = fault.endsWith("ignored") ? "IGNORE" :
+				"ABORT, 'Synthetic issuer link failure'";
+			QVERIFY2(q.exec("CREATE TRIGGER reject_link BEFORE UPDATE OF issuer ON " +
+					table + " WHEN OLD.item=" + target.toString() +
+					" BEGIN SELECT RAISE(" + action + "); END"),
+				qPrintable(q.lastError().text()));
+		}
+
+		signjob job(request, issuer);
+		job.copyReqExt = true;
+		job.notAfterDays = 400;
+		notices->created = notices->errors = 0;
+		auto *issued = certs->newCert(job, "Renewed CA", false);
+		const bool success = fault == "success";
+		QCOMPARE(issued != nullptr, success);
+		QCOMPARE(notices->created, 0);
+		QCOMPARE(notices->errors > 0, !success);
+		QCOMPARE(request->getDone(), success);
+		QCOMPARE(request->getComment() == original, !success);
+		QCOMPARE(request->issuedCerts(), success ? 2 : 1);
+		QCOMPARE(Store.getAll<pki_x509>().size(), success ? 3 : 2);
+		QCOMPARE(child->getSigner(), success ? issued : issuer);
+		QCOMPARE(list->getIssuer(), success ? issued : issuer);
+		if (success) {
+			QVERIFY(issued->isCA());
+			QCOMPARE(issued->getSigner(), issuer);
+		}
+
+		QVERIFY(q.exec("SELECT issuer FROM certs WHERE item=" + childId.toString()));
+		QVERIFY(q.first());
+		QCOMPARE(q.value(0), success ? issued->getSqlItemId() : issuer->getSqlItemId());
+		q.finish();
+		QVERIFY(q.exec("SELECT issuer FROM crls WHERE item=" + listId.toString()));
+		QVERIFY(q.first());
+		QCOMPARE(q.value(0), success ? issued->getSqlItemId() : issuer->getSqlItemId());
+		q.finish();
+		QVERIFY(QSqlDatabase::database().transaction());
+		QVERIFY(QSqlDatabase::database().rollback());
+		q = QSqlQuery();
+		Database.close();
+
+		open(path);
+		certs = Database.model<db_x509>();
+		issuer = dynamic_cast<pki_x509 *>(certs->getByName("Issuer"));
+		child = dynamic_cast<pki_x509 *>(certs->getByName("Previous child"));
+		issued = dynamic_cast<pki_x509 *>(certs->getByName("Renewed CA"));
+		list = Store.getAll<pki_crl>().first();
+		request = dynamic_cast<pki_x509req *>(
+			Database.model<db_x509req>()->getByName("Renew CA"));
+		QVERIFY(issuer && child && list && request);
+		QCOMPARE(issued != nullptr, success);
+		QCOMPARE(child->getSigner(), success ? issued : issuer);
+		QCOMPARE(list->getIssuer(), success ? issued : issuer);
+		QCOMPARE(request->getDone(), success);
+		QCOMPARE(request->getComment() == original, !success);
+
+		if (!success) {
+			QSqlQuery drop;
+			QVERIFY(drop.exec("DROP TRIGGER " +
+					QString(fault == "commit" ? "reject_commit" : "reject_link")));
+			drop.finish();
+			notices->created = notices->errors = 0;
+			job = signjob(request, issuer);
+			job.copyReqExt = true;
+			job.notAfterDays = 400;
+			issued = certs->newCert(job, "Renewed CA", false);
+			QVERIFY(issued && issued->isCA());
+			QCOMPARE(notices->errors, 0);
+			QCOMPARE(child->getSigner(), issued);
+			QCOMPARE(list->getIssuer(), issued);
+			QCOMPARE(request->issuedCerts(), 2);
+		}
+	}
+
+	void latestRequestComment()
+	{
+		const QString folder = root.filePath("latest-comment");
+		QVERIFY(QDir().mkdir(folder));
+		const QString path = QDir(folder).filePath("issuance.xdb");
+		QVERIFY(QFile::copy(fixture, path));
+		open(path);
+		auto *request = Store.getAll<pki_x509req>().first();
+		auto *issuer = dynamic_cast<pki_x509 *>(
+			Database.model<db_x509>()->getByName("Issuer"));
+		QVERIFY(request && issuer);
+		QCOMPARE(request->getComment(), original);
+		{
+			QSqlQuery q;
+			QVERIFY(q.exec("UPDATE items SET comment='Newer note' WHERE id=" +
+					request->getSqlItemId().toString()));
+			QCOMPARE(q.numRowsAffected(), 1);
+		}
+		auto *issued = Database.model<db_x509>()->newCert(
+				signjob(request, issuer), QString(), false);
+		QVERIFY(issued);
+		QVERIFY(request->getComment().startsWith("Newer note\n"));
+		QVERIFY(!request->getComment().contains(original));
+		Database.close();
+		open(path);
+		request = Store.getAll<pki_x509req>().first();
+		QVERIFY(request->getDone());
+		QVERIFY(request->getComment().startsWith("Newer note\n"));
+		QVERIFY(!request->getComment().contains(original));
 	}
 };
 

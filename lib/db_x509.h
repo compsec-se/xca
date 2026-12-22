@@ -13,6 +13,7 @@
 #include "db_x509super.h"
 #include "asn1int.h"
 #include "x509rev.h"
+#include <memory>
 
 class pki_x509req;
 class pki_x509;
@@ -26,6 +27,8 @@ class db_x509: public db_x509super
 
 		static void writeTaggedPEM(const BioByteArray &b,
 						const QString &tag, XFile &file);
+		pki_x509 *saveIssued(std::unique_ptr<pki_x509> cert,
+				pki_x509req *req, pki_x509 *signer);
 	protected:
 		dbheaderList getHeaders();
 		void dereferenceIssuer();
@@ -45,7 +48,6 @@ class db_x509: public db_x509super
 		void writeIndex(const QString &fname, bool hierarchy) const;
 		void writeIndex(XFile &file, QList<pki_x509*> items) const;
 		pki_base *insert(pki_base *item);
-		void markRequestSigned(pki_x509req *req, pki_x509 *cert);
 		pki_x509 *newCert(NewX509 *dlg);
 		pki_x509 *newCert(const signjob &task, const QString &name,
 				bool notify = true);

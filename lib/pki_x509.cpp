@@ -100,7 +100,8 @@ QSqlError pki_x509::insertSqlData()
 	q.bindValue(4, signer ? signer->getSqlItemId() : QVariant());
 	q.bindValue(5, (int)isCA());
 	q.bindValue(6, i2d_b64());
-	q.exec();
+	if (!q.exec())
+		return q.lastError();
 
 	resetX509ReqCount();
 
@@ -114,8 +115,9 @@ QSqlError pki_x509::insertSqlData()
 	q.bindValue(2, crlExpire.toPlain());
 	q.bindValue(3, crlDays);
 	q.exec();
-	if (fromDataRevList.size() > 0)
-		fromDataRevList.sqlUpdate(sqlItemId);
+	if (fromDataRevList.size() > 0 && !fromDataRevList.sqlUpdate(sqlItemId))
+		return QSqlError(tr("Failed to store certificate revocations"),
+				QString(), QSqlError::UnknownError);
 	return q.lastError();
 }
 
