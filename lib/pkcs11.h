@@ -153,6 +153,7 @@ class pkcs11
 		CK_SESSION_HANDLE session;
 		CK_OBJECT_HANDLE p11obj;
 		static int pctr;
+		bool contextLogin(const tkInfo &info);
 
 	public:
 		static pkcs11_lib_list libraries;
@@ -196,7 +197,8 @@ class pkcs11
 		void getRandom();
 		void logout();
 		bool needsLogin(bool so);
-		void login(unsigned char *pin, unsigned long pinlen, bool so);
+		void login(unsigned char *pin, unsigned long pinlen,
+			CK_USER_TYPE user, bool allowAlreadyLoggedIn = false);
 
 		void setPin(unsigned char *oldPin, unsigned long oldPinLen,
 			unsigned char *pin, unsigned long pinLen);
