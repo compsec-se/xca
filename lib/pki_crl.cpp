@@ -319,7 +319,7 @@ x509name pki_crl::getSubject() const
 	return x509name(X509_CRL_get_issuer(crl));
 }
 
-bool pki_crl::verify(pki_x509 *issuer)
+bool pki_crl::verify_only(pki_x509 *issuer) const
 {
 	if (!issuer)
 		return false;
@@ -330,11 +330,14 @@ bool pki_crl::verify(pki_x509 *issuer)
 		return false;
 	int ret = X509_CRL_verify(crl, key->getPubKey());
 	pki_ign_openssl_error();
-	if (ret != 1) {
-		delete key;
-		return false;
-	}
 	delete key;
+	return ret == 1;
+}
+
+bool pki_crl::verify(pki_x509 *issuer)
+{
+	if (!verify_only(issuer))
+		return false;
 	pki_x509 *curr = getIssuer();
 	if (curr && curr->getNotAfter() > issuer->getNotAfter())
 		return true;
