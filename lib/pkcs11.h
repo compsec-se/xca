@@ -156,6 +156,7 @@ class pkcs11
 		static int pctr;
 		QString tokenLoginWithPrompt(const QString &name, bool so,
 			bool force, const QString &prompt);
+		bool contextLogin(const tkInfo &info);
 
 	public:
 		static pkcs11_lib_list libraries;
@@ -199,7 +200,8 @@ class pkcs11
 		void getRandom();
 		void logout();
 		bool needsLogin(bool so);
-		void login(unsigned char *pin, unsigned long pinlen, bool so);
+		void login(unsigned char *pin, unsigned long pinlen,
+			CK_USER_TYPE user, bool allowAlreadyLoggedIn = false);
 
 		void setPin(unsigned char *oldPin, unsigned long oldPinLen,
 			unsigned char *pin, unsigned long pinLen);

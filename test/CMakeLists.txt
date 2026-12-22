@@ -27,7 +27,8 @@ if(BUILD_TESTING)
     AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
   target_compile_definitions(mock_cli_status PRIVATE XCA_CLI_STATUS_MOCK)
   target_link_libraries(mock_cli_status PRIVATE ${QT}::Core OpenSSL::Crypto ${ASAN_LIB})
-  set(mock_tests test_token test_cli_token test_password test_token_retry test_cli_status test_management_prompt)
+  set(mock_tests test_token test_cli_token test_password test_token_retry
+    test_cli_status test_management_prompt test_context_auth)
   foreach(target IN ITEMS ${mock_tests} test_issuance)
     add_executable(${target} EXCLUDE_FROM_ALL test/${target}.cpp)
     set_target_properties(${target} PROPERTIES MACOSX_BUNDLE FALSE)
@@ -48,16 +49,20 @@ if(BUILD_TESTING)
   target_compile_definitions(test_cli_status PRIVATE
     XCA_PROGRAM="$<TARGET_FILE:${CMAKE_PROJECT_NAME}>"
     CLI_MODULE="$<TARGET_FILE:mock_cli_status>")
-  set_tests_properties(test_management_prompt PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+  set_tests_properties(test_management_prompt test_context_auth PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
   set_tests_properties(test_cli_status test_issuance PROPERTIES TIMEOUT 150)
   target_sources(test_issuance PRIVATE img/imgres.qrc ${UI_FILES})
   add_dependencies(test_issuance ${CMAKE_PROJECT_NAME})
   target_compile_definitions(test_issuance PRIVATE XCA_PROGRAM="$<TARGET_FILE:${CMAKE_PROJECT_NAME}>")
   set_tests_properties(test_issuance PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
   if(WIN32 AND TARGET ${QT}::QOffscreenIntegrationPlugin)
+    # windeployqt only deploys the Windows platform plugin next to xca.
     set_property(TEST test_issuance APPEND PROPERTY ENVIRONMENT
       "QT_QPA_PLATFORM_PLUGIN_PATH=$<TARGET_FILE_DIR:${QT}::QOffscreenIntegrationPlugin>")
     set_property(TEST test_management_prompt APPEND PROPERTY ENVIRONMENT
+      "QT_QPA_PLATFORM_PLUGIN_PATH=$<TARGET_FILE_DIR:${QT}::QOffscreenIntegrationPlugin>")
+    set_property(TEST test_context_auth APPEND PROPERTY ENVIRONMENT
       "QT_QPA_PLATFORM_PLUGIN_PATH=$<TARGET_FILE_DIR:${QT}::QOffscreenIntegrationPlugin>")
   endif()
   if(WIN32)

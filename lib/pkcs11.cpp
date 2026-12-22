@@ -179,32 +179,48 @@ bool pkcs11::needsLogin(bool so)
 	return true;
 }
 
-void pkcs11::login(unsigned char *pin, unsigned long pinlen, bool so)
+void pkcs11::login(unsigned char *pin, unsigned long pinlen,
+		CK_USER_TYPE user, bool allowAlreadyLoggedIn)
 {
-	unsigned long user = so ? CKU_SO : CKU_USER;
 	CK_RV rv;
+	const bool worker = QThread::currentThread() != qApp->thread();
 
 	p11slot.isValid();
-	CALL_P11_C(p11slot.lib, C_Login, session, user, pin, pinlen);
-	if (rv != CKR_OK && rv != CKR_USER_ALREADY_LOGGED_IN)
+	if (!worker) {
+		CALL_P11_C(p11slot.lib, C_Login, session, user, pin, pinlen);
+	} else {
+		// The protected authentication path runs in a worker thread.
+		// CALL_P11_C would access QApplication's cursor from that thread.
+		rv = p11slot.p11()->C_Login(session, user, pin, pinlen);
+		ign_openssl_error();
+	}
+	if (rv != CKR_OK &&
+		!(allowAlreadyLoggedIn && rv == CKR_USER_ALREADY_LOGGED_IN)) {
+		if (worker)
+			throw errorEx(QObject::tr("PKCS#11 function 'C_Login' failed: %1")
+				.arg(pk11errorString(rv)));
 		pk11error("C_Login", rv);
+	}
 }
 
 class pinPadLoginThread: public QThread
 {
-	bool so;
+	CK_USER_TYPE user;
+	bool allowAlreadyLoggedIn;
 	pkcs11 *p11;
     public:
 	errorEx err;
-	pinPadLoginThread(pkcs11 *_p11, bool _so) : QThread()
+	pinPadLoginThread(pkcs11 *_p11, CK_USER_TYPE _user,
+			bool _allowAlreadyLoggedIn) : QThread()
 	{
-		so = _so;
+		user = _user;
+		allowAlreadyLoggedIn = _allowAlreadyLoggedIn;
 		p11 = _p11;
 	}
 	void run()
 	{
 		try {
-			p11->login(NULL, 0, so);
+			p11->login(NULL, 0, user, allowAlreadyLoggedIn);
 		} catch (errorEx &e) {
 			err = e;
 		}
@@ -277,7 +293,7 @@ QString pkcs11::tokenLoginWithPrompt(const QString &name, bool so,
 			pin = ""; // Indicate success
 			QDialog *pinpadbox = newPinPadBox();
 			pinpadbox->show();
-			pinPadLoginThread ppt(this, so);
+			pinPadLoginThread ppt(this, so ? CKU_SO : CKU_USER, true);
 			ppt.start();
 			while(!ppt.wait(20)) {
 				qApp->processEvents();
@@ -289,7 +305,8 @@ QString pkcs11::tokenLoginWithPrompt(const QString &name, bool so,
 		} else {
 			if (PwDialogCore::execute(&p, &pin, false) != 1)
 				return QString();
-			login(pin.constUchar(), pin.size(), so);
+			login(pin.constUchar(), pin.size(),
+				so ? CKU_SO : CKU_USER, true);
 		}
 	} else {
 		return QString("");
@@ -318,6 +335,40 @@ QString tkInfo::displayName() const
 			name += " #" + number;
 	}
 	return name.isEmpty() ? QObject::tr("Unnamed token") : name.trimmed();
+}
+
+bool pkcs11::contextLogin(const tkInfo &info)
+{
+	if (info.protAuthPath()) {
+		if (!IS_GUI_APP) {
+			login(NULL, 0, CKU_CONTEXT_SPECIFIC);
+			return true;
+		}
+		QDialog *pinpadbox = newPinPadBox();
+		pinpadbox->setWindowModality(Qt::ApplicationModal);
+		pinpadbox->setWindowFlag(Qt::WindowCloseButtonHint, false);
+		pinpadbox->show();
+		pinPadLoginThread ppt(this, CKU_CONTEXT_SPECIFIC, false);
+		ppt.start();
+		while (!ppt.wait(20)) {
+			qApp->processEvents();
+			pinpadbox->raise();
+		}
+		delete pinpadbox;
+		if (!ppt.err.isEmpty())
+			throw errorEx(ppt.err);
+		return true;
+	}
+
+	Passwd pin;
+	pass_info prompt(XCA_TITLE,
+		QObject::tr("Please enter the PIN of the token %1 for this signature")
+			.arg(info.label()));
+	prompt.setPin();
+	if (PwDialogCore::execute(&prompt, &pin, false) != pw_ok)
+		return false;
+	login(pin.constUchar(), pin.size(), CKU_CONTEXT_SPECIFIC);
+	return true;
 }
 
 bool pkcs11::selectToken(slotid *slot, QWidget *w)
@@ -712,17 +763,65 @@ int pkcs11::encrypt(int flen, const unsigned char *from,
 	CK_MECHANISM mech;
 	CK_ULONG size = tolen;
 	CK_RV rv;
+	CK_BBOOL alwaysAuthenticate = CK_FALSE;
+	CK_ATTRIBUTE attribute = { CKA_ALWAYS_AUTHENTICATE,
+		&alwaysAuthenticate, sizeof(alwaysAuthenticate) };
+	tkInfo info;
+
+	if (session == CK_INVALID_HANDLE)
+		return -1;
+
+	// An absent attribute has the PKCS#11 default value CK_FALSE.
+	CALL_P11_C(p11slot.lib, C_GetAttributeValue, session, p11obj,
+			&attribute, 1);
+	if (rv == CKR_ATTRIBUTE_TYPE_INVALID) {
+		alwaysAuthenticate = CK_FALSE;
+	} else if (rv != CKR_OK) {
+		qWarning() << "Unable to read CKA_ALWAYS_AUTHENTICATE:"
+			<< pk11errorString(rv);
+		return -1;
+	} else if (attribute.ulValueLen != sizeof(CK_BBOOL) ||
+		(alwaysAuthenticate != CK_FALSE && alwaysAuthenticate != CK_TRUE)) {
+		qWarning() << "Invalid CKA_ALWAYS_AUTHENTICATE value";
+		return -1;
+	}
+	if (alwaysAuthenticate != CK_FALSE) {
+		rv = tokenInfo(p11slot, &info);
+		if (rv != CKR_OK) {
+			qWarning() << "Unable to read token information:"
+				<< pk11errorString(rv);
+			return -1;
+		}
+	}
 
 	memset(&mech, 0, sizeof(mech));
 	mech.mechanism = m;
 
 	CALL_P11_C(p11slot.lib, C_SignInit, session, &mech, p11obj);
-	if (rv == CKR_OK)
-		CALL_P11_C(p11slot.lib, C_Sign, session,
-				(CK_BYTE *)from, flen, to, &size);
+	if (rv != CKR_OK) {
+		qDebug() << "Error: C_SignInit:" << pk11errorString(rv);
+		return -1;
+	}
+	if (alwaysAuthenticate != CK_FALSE) {
+		bool authenticated = false;
+		try {
+			authenticated = contextLogin(info);
+		} catch (const errorEx &err) {
+			qWarning() << err.getString();
+		} catch (enum open_result) {
+			qWarning() << "PKCS#11 context authentication unavailable";
+		}
+		if (!authenticated) {
+			// Closing the session also ends the initialized sign operation.
+			try { closeSession(p11slot); } catch (...) { }
+			return -1;
+		}
+	}
+	CALL_P11_C(p11slot.lib, C_Sign, session,
+			(CK_BYTE *)from, flen, to, &size);
 
 	if (rv != CKR_OK) {
-		qDebug() << "Error: C_Sign(init):"
+		qDebug() << "Error: C_Sign:"
 			 << pk11errorString(rv);
 		return -1;
 	}
