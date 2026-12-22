@@ -18,6 +18,20 @@ An isolated build of D1 combined with both P1b changes passed all 76 token entri
 
 The [fork workflow](https://github.com/compsec-se/xca/blob/4ce5552f2379ef143cae663223bb66b29dcfba0d/.github/workflows/cmake.yaml) runs the console suite. Use the individual [run links](README.md#changes) for CI outcomes. P1a's fork run used the same commit on a temporary branch. The [upstream #756 run](https://github.com/chris2511/xca/actions/runs/50607805484) reported `action_required` at review. Fork results are independent of upstream approval.
 
+## Newer local-only verification
+
+The [local candidates](LOCAL-WORK.md) below have **no fork CI run**. All results came from separate Windows x64 checkouts using synthetic inputs and disposable databases; the integrated checkouts are not submission branches.
+
+| Work | Local result |
+| --- | --- |
+| C1 and C2 | Frozen PKCS#11 mock cases passed 18/18 and 31/31 respectively. |
+| Final C1–C3 stack | All 38 CLI failure-reporting cases and the local GUI/console suite passed. The review still found separate debug-argument redaction and failed-import status work. |
+| C4 | Standalone: 13/13 CTest targets and 57/57 Qt issuance outcomes. Integrated checkout: 14/14 CTest targets. Synthetic CLI checks on the integrated executable: PostgreSQL 4/4 and MariaDB via ODBC 3/3. Each injected failure left no partial certificate or CSR update and an explicit retry succeeded. The MariaDB checks confirmed InnoDB for all XCA base tables; only PostgreSQL exercised a deferred commit fault. |
+| P2a | 20/20 targeted mock outcomes, 9/9 standalone CTest targets and 14/14 on an integrated checkout. No physical-token run. |
+| P4 | 7/7 standalone and 14/14 integrated CTest targets. The GUI test selected RSA 3072 and retained manual size entry. No physical-token run for this change. |
+
+The cross-database checks do not establish crash recovery, power-loss behavior, concurrent issuance or physical-token signing. No raw database, key, credential or device log is included in this branch.
+
 ## D1 regression evidence
 
 The [D1 tests](https://github.com/compsec-se/xca/blob/4ce5552f2379ef143cae663223bb66b29dcfba0d/test/test_token.cpp#L220) drive the token manager through its deletion button and record the PKCS#11 calls made to a mock provider.

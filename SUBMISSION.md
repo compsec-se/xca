@@ -48,4 +48,4 @@ D1 and P1b.1 each reduce to one commit against the reviewed [#756](https://githu
 
 ## Maintaining the record
 
-When a new fix is ready, keep its code on a dedicated branch and add a draft, tested commit, parent, dependency and verification scope here. Link the matching fork workflow run. Retain the original reviewed hashes when later replaying work on another base. Keep private lab paths, credentials, device identifiers, databases, request files and raw logs outside the public record.
+When a new fix is ready, keep its code on a dedicated branch and record its tested commit, parent, dependency and verification scope in [local work](LOCAL-WORK.md). Add it to `queue.json` only after a fork branch and its workflow run exist; the live checker treats every registry entry as published. Link the matching run at that point. Retain the original reviewed hashes when later replaying work on another base. Keep private lab paths, credentials, device identifiers, databases, request files and raw logs outside the public record.

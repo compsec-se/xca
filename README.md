@@ -1,6 +1,6 @@
 # XCA · PKCS#11 review queue
 
-**One upstream PR is open. Five changes have draft text only.** This branch tracks work on [compsec-se/xca](https://github.com/compsec-se/xca) for [chris2511/xca](https://github.com/chris2511/xca). The code lives on the branches below. Keep this documentation branch separate from upstream submissions.
+**One upstream PR is open. Five other code branches are published on the fork with draft text only.** This branch tracks work on [compsec-se/xca](https://github.com/compsec-se/xca) for [chris2511/xca](https://github.com/chris2511/xca). Newer [local candidates](LOCAL-WORK.md) have not been pushed. Keep this documentation branch separate from upstream submissions.
 
 [Verification](VERIFICATION.md) · [Preparing a submission](SUBMISSION.md) · [Commit registry](queue.json) · [Check live status](Check-Queue.ps1)
 
@@ -16,6 +16,8 @@ Snapshot of 21 December 2026 against [upstream main at `3a012485`](https://githu
 | **P1b.2** · Show the token and key ID in the selector | [Draft](drafts/P1b.2.md) | [feat/show-token-and-key-id](https://github.com/compsec-se/xca/tree/feat/show-token-and-key-id) | [`2e0334ac`](https://github.com/compsec-se/xca/commit/2e0334ac3e6cc82ddb739af53a8c9e5a0f9b4a42) | [4/4 passed](https://github.com/compsec-se/xca/actions/runs/50651474878) |
 | **D2.1** · Default to No for token deletion | [Draft](drafts/D2.1.md) | [fix/default-no-token-deletion](https://github.com/compsec-se/xca/tree/fix/default-no-token-deletion) | [`be62599e`](https://github.com/compsec-se/xca/commit/be62599e75838e54a3334f7b79f0072d3f5ecd34) | [4/4 passed after Windows rerun](https://github.com/compsec-se/xca/actions/runs/50677789884) |
 | **D2.2** · Clarify key and certificate deletion prompts | [Draft](drafts/D2.2.md) | [fix/clarify-token-deletion](https://github.com/compsec-se/xca/tree/fix/clarify-token-deletion) | [`5d1d056c`](https://github.com/compsec-se/xca/commit/5d1d056c5e99046f5945ba657182cf0dcaa4cb13) | [4/4 passed](https://github.com/compsec-se/xca/actions/runs/50677795186) |
+
+This table and [queue.json](queue.json) contain **published fork branches only**. [Local work](LOCAL-WORK.md) records C1–C4, P2a and P4 with separate [P2a](drafts/P2a.md), [P4](drafts/P4.md) and [C4](drafts/C4.md) draft text. Their commits and tests are local; no fork CI or upstream PR is claimed for them.
 
 ## What can move independently?
 
