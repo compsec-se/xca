@@ -11,6 +11,7 @@
 
 #include "lib/XcaWarningCore.h"
 #include "lib/db_crl.h"
+#include "lib/db_key.h"
 #include "lib/db_x509.h"
 #include "lib/db_x509req.h"
 #include "lib/oid.h"
@@ -374,6 +375,105 @@ private slots:
 			local ? int(live.comment != original) : -1, saved.certificates,
 			saved.done, saved.comment != original);
 		QVERIFY2(problems.isEmpty(), qPrintable(problems.join(", ")));
+	}
+
+	void withoutRequest_data()
+	{
+		QTest::addColumn<bool>("failInsert");
+		QTest::newRow("success") << false;
+		QTest::newRow("insert-failure-and-retry") << true;
+	}
+
+	void withoutRequest()
+	{
+		QFETCH(bool, failInsert);
+		const QString folder = root.filePath("without-request-" +
+			QString::fromLatin1(QTest::currentDataTag()));
+		QVERIFY(QDir().mkdir(folder));
+		const QString path = QDir(folder).filePath("issuance.xdb");
+		QVERIFY(QFile::copy(fixture, path));
+		open(path);
+		if (QTest::currentTestFailed())
+			return;
+
+		auto *certs = Database.model<db_x509>();
+		auto *key = dynamic_cast<pki_key *>(
+			Database.model<db_key>()->getByName("Local key"));
+		auto *request = Store.getAll<pki_x509req>().first();
+		QVERIFY(certs && key && request);
+		QCOMPARE(request->getDone(), false);
+		QCOMPARE(request->getComment(), original);
+		QCOMPARE(request->i2d(), csr);
+
+		QSqlQuery q;
+		if (failInsert)
+			inject("insert", QString());
+		if (QTest::currentTestFailed())
+			return;
+
+		bool selected = false;
+		auto issueSelfSigned = [&]() {
+			NewX509 wizard;
+			wizard.setCert();
+			wizard.fromReqCB->setChecked(false);
+			wizard.usedKeysToo->setChecked(true);
+			wizard.keyList->setCurrentPkiItem(key);
+			wizard.selfSignRB->setChecked(true);
+			wizard.description->setText("Local self signed");
+			x509name subject;
+			subject.addEntryByNid(NID_commonName, "local-self.xca.test");
+			wizard.setX509name(subject);
+			selected = !wizard.fromReqCB->isChecked() &&
+				wizard.selfSignRB->isChecked() &&
+				wizard.getSelectedKey() == key;
+			return certs->newCert(&wizard);
+		};
+
+		notices->created = notices->errors = 0;
+		auto *issued = issueSelfSigned();
+		QVERIFY(selected);
+		QCOMPARE(issued != nullptr, !failInsert);
+		QCOMPARE(notices->created > 0, !failInsert);
+		QCOMPARE(notices->errors > 0, failInsert);
+		QCOMPARE(Store.getAll<pki_x509>().size(), failInsert ? 1 : 2);
+		QCOMPARE(request->getDone(), false);
+		QCOMPARE(request->getComment(), original);
+		QCOMPARE(request->i2d(), csr);
+		if (failInsert) {
+			QVERIFY(certs->getByName("Local self signed") == nullptr);
+			QVERIFY(QSqlDatabase::database().transaction());
+			QVERIFY(QSqlDatabase::database().rollback());
+			QVERIFY(q.exec("DROP TRIGGER reject_write"));
+			q.finish();
+			notices->created = notices->errors = 0;
+			issued = issueSelfSigned();
+			QVERIFY(selected && issued);
+			QCOMPARE(notices->created, 1);
+			QCOMPARE(notices->errors, 0);
+		}
+		QVERIFY(issued);
+		QCOMPARE(issued->getSigner(), issued);
+		QCOMPARE(X509_verify(issued->getCert(),
+				X509_get0_pubkey(issued->getCert())), 1);
+		QCOMPARE(Store.getAll<pki_x509>().size(), 2);
+		QVERIFY(q.exec("SELECT count(*) FROM certs"));
+		QVERIFY(q.first());
+		QCOMPARE(q.value(0).toInt(), 2);
+		q.finish();
+		q = QSqlQuery();
+		Database.close();
+
+		open(path);
+		certs = Database.model<db_x509>();
+		issued = dynamic_cast<pki_x509 *>(certs->getByName("Local self signed"));
+		request = Store.getAll<pki_x509req>().first();
+		QVERIFY(issued && request);
+		QCOMPARE(issued->getSigner(), issued);
+		QCOMPARE(X509_verify(issued->getCert(),
+				X509_get0_pubkey(issued->getCert())), 1);
+		QCOMPARE(request->getDone(), false);
+		QCOMPARE(request->getComment(), original);
+		QCOMPARE(request->i2d(), csr);
 	}
 
 	void issuerLinks_data()
