@@ -22,6 +22,10 @@ Snapshot of 23 December 2026. The code branches below are **local Git commits on
 
 P3a.1 and P3b.2 passed their standalone suites, and the detached combined checkout at `75107861` passed all 16 CTest targets. Do not treat this stack as one upstream PR.
 
+## P5 test-only baseline
+
+The [P5 analysis](analysis/P5.md) records local `test/pkcs11-destination-visibility` commit `b3ef3087`, based directly on P1b.2 `2e0334ac`. This is a deliberately failing regression branch, not a production change or a ready PR candidate. The unmodified parent passed 8/8 CTest targets; after the new tests, 7/8 targets pass and `test_token` reports 60 passing and 10 failing Qt cases. Nine preview cases stop at the missing `keyStatus` field after initial zero-call checks, so later search and display assertions have not run. One case exposes incomplete `C_FindObjects` cleanup. The detached combined checkout at `44a5552c` passed 15/16 CTest targets; its QtTest XML records 112 passing and 10 failing cases. No P5 hardware work or publication has occurred.
+
 ## Verification boundary
 
 - C1's 18 frozen PKCS#11 mock cases and C2's 31 frozen retry cases passed. The final C1–C3 stack passed its 38 C3 cases and full local GUI/console suite. The development tips must be split and rechecked before upstream submission.
@@ -31,6 +35,7 @@ P3a.1 and P3b.2 passed their standalone suites, and the detached combined checko
 - P3b.1 passed its targeted policy mock and all 12 standalone CTest targets (11 console and one GUI). A detached combined checkout at `35a4c93d` passed all 16 CTest targets (15 console and one GUI), including context authentication, generation policy and issuance. The mock covers omitted defaults, private-template byte values, provider and firmware checks, and rejection without a fallback attempt. No GUI policy selection or readback, complete GUI/CLI flow, or physical-token check has been performed for P3b.1.
 - P3a.1 passed 11/11 standalone CTest targets (ten console and one GUI). Its mock covers per-operation decryption authentication and the OpenSSL callback. An attribute read error now stops decryption; this is an intentional fail-closed compatibility boundary.
 - P3b.2 passed its targeted GUI mock 1/1, all 12 standalone CTest targets (eleven console and one GUI), and all 16 detached combined targets (fifteen console and one GUI). The combined suite includes context authentication, generation policy and issuance. No physical-token or effective-policy result is claimed.
+- P5's test-only branch passed the parent 8/8 CTest baseline, then produced the expected red result: 7/8 targets and 60 passing/10 failing Qt cases. The failures do not yet exercise all preview assertions and do not establish read-only session behavior or absence of random-generator calls.
 
 These are local results, not fork CI runs. The integration checkouts combine several development changes and are evidence only. They are not candidates to push or submit as a single PR. Before any fork publication, confirm the current upstream base and review each branch's actual diff. Keep raw logs, disposable databases, downloaded packages, internal network details and identifying token data out of this public documentation branch.
 
