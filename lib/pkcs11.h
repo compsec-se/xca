@@ -161,7 +161,9 @@ class pkcs11
 		static int pctr;
 		QString tokenLoginWithPrompt(const QString &name, bool so,
 			bool force, const QString &prompt);
-		bool contextLogin(const tkInfo &info);
+		enum class ContextOperation { Signature, Decryption };
+		bool readAlwaysAuthenticate(CK_BBOOL *value);
+		bool contextLogin(const tkInfo &info, ContextOperation operation);
 
 	public:
 		static pkcs11_lib_list libraries;
