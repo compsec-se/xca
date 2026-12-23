@@ -15,8 +15,12 @@ Snapshot of 23 December 2026. The code branches below are **local Git commits on
 | C4 · Commit certificate and CSR state together | `fix/commit-certificate-and-request` `501ba521` | C4 review `f4e06772` | C1–C3 development stack and C4 test baseline | [Draft](drafts/C4.md) |
 | P2a · Clarify YKCS11 management prompt | `fix/clarify-piv-management-login` `c8e5c639` | P1a `0f6fecb7` | P1a | [Draft](drafts/P2a.md) |
 | P3a · Authenticate each token signature when required | `fix/pkcs11-always-authenticate` `6ea0781b` | C1 fix `7fe6f565` | C1 prevents database passwords from reaching token PIN prompts; P1a supplies the mock | [Draft](drafts/P3a.md) |
+| P3a.1 · Authenticate each token decryption when required | `fix/pkcs11-decrypt-context-auth` `90dfbc89` | P3a `6ea0781b` | Vendor-independent decryption companion to P3a; intentional fail-closed attribute-read boundary | [Draft](drafts/P3a.1.md) |
 | P3b.1 · Carry YKCS11 generation policy attributes | `feat/ykcs11-generation-policy-templates` `bed76199` | P3a `6ea0781b` | P3a signing support, C1 password isolation and P1a mock infrastructure; no GUI policy controls yet | [Draft](drafts/P3b.1.md) |
+| P3b.2 · Select YKCS11 generation policies in GUI | `feat/ykcs11-generation-policy-ui` `0378a63a` | Integrated P3a.1 `2c5419d5` | P3b.1 backend and P1b.1 occupied-slot guard are also in the local stack; extract GUI diff for submission | [Draft](drafts/P3b.2.md) |
 | P4 · Offer 3072-bit size | `feat/offer-rsa3072-key-size` `21eec90a` | Upstream `3a012485` | Independent of the token selector and other local fixes | [Draft](drafts/P4.md) |
+
+P3a.1 and P3b.2 passed their standalone suites, and the detached combined checkout at `75107861` passed all 16 CTest targets. Do not treat this stack as one upstream PR.
 
 ## Verification boundary
 
@@ -25,9 +29,11 @@ Snapshot of 23 December 2026. The code branches below are **local Git commits on
 - P2a passed 20 targeted mock outcomes and 9 standalone CTest targets. P4 passed 7 standalone CTest targets; each also passed the 14-target integrated suite. P2a and P4 have not been tested on physical hardware.
 - P3a passed 11 standalone and 15 combined CTest targets, including the PKCS#11 mock and GUI suite. The mock covers consecutive signatures, the OpenSSL callback, cancellation, rejected authentication, ordinary keys, malformed attributes, a protected authentication path and separation from the database password. No physical token or complete GUI/CLI signing workflow was used for P3a.
 - P3b.1 passed its targeted policy mock and all 12 standalone CTest targets (11 console and one GUI). A detached combined checkout at `35a4c93d` passed all 16 CTest targets (15 console and one GUI), including context authentication, generation policy and issuance. The mock covers omitted defaults, private-template byte values, provider and firmware checks, and rejection without a fallback attempt. No GUI policy selection or readback, complete GUI/CLI flow, or physical-token check has been performed for P3b.1.
+- P3a.1 passed 11/11 standalone CTest targets (ten console and one GUI). Its mock covers per-operation decryption authentication and the OpenSSL callback. An attribute read error now stops decryption; this is an intentional fail-closed compatibility boundary.
+- P3b.2 passed its targeted GUI mock 1/1, all 12 standalone CTest targets (eleven console and one GUI), and all 16 detached combined targets (fifteen console and one GUI). The combined suite includes context authentication, generation policy and issuance. No physical-token or effective-policy result is claimed.
 
 These are local results, not fork CI runs. The integration checkouts combine several development changes and are evidence only. They are not candidates to push or submit as a single PR. Before any fork publication, confirm the current upstream base and review each branch's actual diff. Keep raw logs, disposable databases, downloaded packages, internal network details and identifying token data out of this public documentation branch.
 
 ## Remaining work
 
-Additional CLI follow-ups remain under private review. P2a, P3a and P3b.1 need controlled real-token checks before hardware claims. P3b.2 must address the disabled remembered-default checkbox, per-operation authentication for decryption or a restriction on PIN Always, and the occupied-slot guard before adding GUI choices. P1b.2 and D2.2 require reconciliation with [upstream #718](https://github.com/chris2511/xca/pull/718). The YubiHSM work remains deferred.
+Additional CLI follow-ups remain under private review. P2a, P3a, P3a.1 and P3b.1 need controlled real-token checks before hardware claims. P3b.2 includes the disabled remembered-default checkbox fix, occupied-slot guard and P3a.1 decryption prerequisite before offering PIN Always. Provider-reported readback and effective hardware behavior remain separate follow-ups. P1b.2 and D2.2 require reconciliation with [upstream #718](https://github.com/chris2511/xca/pull/718). The YubiHSM work remains deferred.
