@@ -32,6 +32,12 @@ class test_main: public QObject
 	void cleanupTestCase();
 	void cleanup();
 	void newKey();
+#ifdef MOCK_PKCS11
+	void newKeyPolicy_data();
+	void newKeyPolicy();
+	void newKeyPolicySelection();
+	void newKeyPolicyRememberDefault();
+#endif
 	void importPEM();
 	void importExplicitEC_data();
 	void importExplicitEC();

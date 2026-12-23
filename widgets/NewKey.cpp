@@ -23,6 +23,8 @@ class keyListItem
 {
     public:
 	bool card;
+	bool policyAvailable{};
+	bool cachedTouchAvailable{};
 	keytype ktype;
 	QList<keytype> params;
 	QString printname;
@@ -46,6 +48,14 @@ class keyListItem
 		}
 		ktype = keytype::byMech(m);
 		tkInfo ti = p11->tokenInfo(slot);
+		Ykcs11GenerationPolicy once;
+		once.pin = Ykcs11GenerationPolicy::Pin::Once;
+		policyAvailable = pkcs11::isYkcs11Piv(slot) &&
+			once.supportedByFirmware(ti.firmwareVersion());
+		Ykcs11GenerationPolicy cached;
+		cached.touch = Ykcs11GenerationPolicy::Touch::Cached;
+		cachedTouchAvailable = policyAvailable &&
+			cached.supportedByFirmware(ti.firmwareVersion());
 #ifndef OPENSSL_NO_EC
 		if (m == CKM_EC_KEY_PAIR_GEN) {
 			CK_MECHANISM_INFO info;
@@ -97,6 +107,14 @@ NewKey::NewKey(QWidget *parent, const QString &name)
 	setWindowTitle(XCA_TITLE);
 	image->setPixmap(QPixmap(":keyImg"));
 	mainwin->helpdlg->register_ctxhelp_button(this, "keygen");
+	using Pin = Ykcs11GenerationPolicy::Pin;
+	using Touch = Ykcs11GenerationPolicy::Touch;
+	pinPolicy->addItem(tr("Device default"), static_cast<int>(Pin::DeviceDefault));
+	pinPolicy->addItem(tr("Once per session"), static_cast<int>(Pin::Once));
+	pinPolicy->addItem(tr("Always"), static_cast<int>(Pin::Always));
+	touchPolicy->addItem(tr("Device default"), static_cast<int>(Touch::DeviceDefault));
+	touchPolicy->addItem(tr("Never"), static_cast<int>(Touch::Never));
+	touchPolicy->addItem(tr("Always"), static_cast<int>(Touch::Always));
 
 	if (!name.isEmpty())
 		keyDesc->setText(name);
@@ -249,6 +267,15 @@ void NewKey::on_keyType_currentIndexChanged(int idx)
 	updateParamBox();
 
 	rememberDefault->setEnabled(!ki.card);
+	policyGroup->setVisible(ki.policyAvailable);
+	const int cached = static_cast<int>(Ykcs11GenerationPolicy::Touch::Cached);
+	const int cachedIndex = touchPolicy->findData(cached);
+	if (ki.cachedTouchAvailable && cachedIndex < 0)
+		touchPolicy->addItem(tr("Cached"), cached);
+	else if (!ki.cachedTouchAvailable && cachedIndex >= 0)
+		touchPolicy->removeItem(cachedIndex);
+	pinPolicy->setCurrentIndex(0);
+	touchPolicy->setCurrentIndex(0);
 	if (ki.ktype.curve && ki.card) {
 		updateCurves(ki.minKeySize, ki.maxKeySize, ki.ec_flags);
 	}
@@ -274,12 +301,18 @@ keyjob NewKey::getKeyJob() const
 		job.size = size.toInt();
 	}
 	job.slot = selected.slot;
+	if (selected.policyAvailable) {
+		job.policy.pin = static_cast<Ykcs11GenerationPolicy::Pin>(
+			pinPolicy->currentData().toInt());
+		job.policy.touch = static_cast<Ykcs11GenerationPolicy::Touch>(
+			touchPolicy->currentData().toInt());
+	}
 	return job;
 }
 
 void NewKey::accept()
 {
-	if (rememberDefault->isChecked()) {
+	if (rememberDefault->isEnabled() && rememberDefault->isChecked()) {
 		keyjob::defaultjob = getKeyJob();
 		Settings["defaultkey"] = keyjob::defaultjob.toString();
 	}
