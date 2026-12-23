@@ -18,6 +18,8 @@ if(BUILD_TESTING)
   add_library(mock_pkcs11 MODULE EXCLUDE_FROM_ALL test/mock_pkcs11.cpp)
   set_target_properties(mock_pkcs11 PROPERTIES CXX_VISIBILITY_PRESET default
     AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
+  target_compile_definitions(testxca PRIVATE MOCK_PKCS11="$<TARGET_FILE:mock_pkcs11>")
+  add_dependencies(testxca mock_pkcs11)
   if(ADDRESS_SANITIZER)
     target_link_options(mock_pkcs11 PRIVATE ${ASAN_LIB})
   endif()
