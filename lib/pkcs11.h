@@ -153,7 +153,9 @@ class pkcs11
 		CK_SESSION_HANDLE session;
 		CK_OBJECT_HANDLE p11obj;
 		static int pctr;
-		bool contextLogin(const tkInfo &info);
+		enum class ContextOperation { Signature, Decryption };
+		bool readAlwaysAuthenticate(CK_BBOOL *value);
+		bool contextLogin(const tkInfo &info, ContextOperation operation);
 
 	public:
 		static pkcs11_lib_list libraries;

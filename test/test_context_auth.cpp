@@ -25,12 +25,14 @@ enum class AttributeReply { Required, Ordinary, Missing, Malformed,
 struct Trace {
 	AttributeReply attribute = AttributeReply::Required;
 	CK_RV loginResult = CKR_OK;
+	CK_RV decryptInitResult = CKR_OK;
 	bool protectedPath = false;
 	QStringList providerCalls;
 	int attributeReads = 0;
 	int contextLogins = 0;
 	int ordinaryLogins = 0;
 	int signatures = 0;
+	int decryptions = 0;
 	int sessions = 0;
 	bool correctPin = true;
 	bool correctObject = true;
@@ -90,6 +92,7 @@ void installMock(CK_FUNCTION_LIST *f)
 			return CKR_ARGUMENTS_BAD;
 		switch (trace.attribute) {
 		case AttributeReply::Missing:
+			*static_cast<CK_BBOOL *>(attr->pValue) = CK_TRUE;
 			return CKR_ATTRIBUTE_TYPE_INVALID;
 		case AttributeReply::Failed:
 			return CKR_DEVICE_ERROR;
@@ -146,6 +149,24 @@ void installMock(CK_FUNCTION_LIST *f)
 		*size = sizeof(answer);
 		return CKR_OK;
 	};
+	f->C_DecryptInit = [](CK_SESSION_HANDLE, CK_MECHANISM_PTR mechanism,
+			CK_OBJECT_HANDLE object) -> CK_RV {
+		trace.providerCalls << "decrypt-init";
+		trace.correctObject &= object == privateObject;
+		trace.correctMechanism &= mechanism && mechanism->mechanism == CKM_RSA_PKCS;
+		return trace.decryptInitResult;
+	};
+	f->C_Decrypt = [](CK_SESSION_HANDLE, CK_BYTE_PTR, CK_ULONG,
+			CK_BYTE_PTR plaintext, CK_ULONG_PTR size) -> CK_RV {
+		trace.providerCalls << "decrypt";
+		trace.decryptions++;
+		if (!plaintext || *size < 3)
+			return CKR_BUFFER_TOO_SMALL;
+		const unsigned char answer[] = {0x31, 0x32, 0x33};
+		memcpy(plaintext, answer, sizeof(answer));
+		*size = sizeof(answer);
+		return CKR_OK;
+	};
 }
 
 class TokenKey
@@ -187,6 +208,21 @@ public:
 		unsigned char signature[256]{};
 		RSA *rsa = const_cast<RSA *>(EVP_PKEY_get0_RSA(privateKey.get()));
 		return RSA_private_encrypt(sizeof(data), data, signature,
+				rsa, RSA_PKCS1_PADDING);
+	}
+	int decrypt()
+	{
+		const unsigned char ciphertext[256]{};
+		unsigned char plaintext[256]{};
+		return signer->decrypt(sizeof(ciphertext), ciphertext, plaintext,
+				sizeof(plaintext), CKM_RSA_PKCS);
+	}
+	int decryptThroughOpenSSL()
+	{
+		const unsigned char ciphertext[256]{};
+		unsigned char plaintext[256]{};
+		RSA *rsa = const_cast<RSA *>(EVP_PKEY_get0_RSA(privateKey.get()));
+		return RSA_private_decrypt(sizeof(ciphertext), ciphertext, plaintext,
 				rsa, RSA_PKCS1_PADDING);
 	}
 };
@@ -399,6 +435,199 @@ private slots:
 		QCOMPARE(trace.signatures, 0);
 		QCOMPARE(trace.sessions, 0);
 		QVERIFY(!trace.providerCalls.contains("sign-init"));
+	}
+
+	void authenticatesEachDecryption()
+	{
+		prompt->answers = {pw_ok, pw_ok};
+		{
+			TokenKey key;
+			QVERIFY(key.isValid());
+			QCOMPARE(key.decrypt(), 3);
+			QCOMPARE(key.decrypt(), 3);
+		}
+		QCOMPARE(trace.attributeReads, 2);
+		QCOMPARE(trace.contextLogins, 2);
+		QCOMPARE(trace.ordinaryLogins, 0);
+		QCOMPARE(trace.decryptions, 2);
+		QCOMPARE(prompt->calls, 2);
+		QVERIFY(prompt->pinPrompt);
+		QVERIFY(trace.correctPin);
+		QVERIFY(trace.correctObject);
+		QVERIFY(trace.correctMechanism);
+		QCOMPARE(trace.sessions, 0);
+		checkAdjacent(trace.providerCalls, "decrypt-init", "context-login");
+		checkAdjacent(trace.providerCalls, "context-login", "decrypt");
+		for (const QString &description : prompt->descriptions) {
+			QVERIFY(description.contains("Mock token"));
+			QVERIFY(description.contains("for this decryption"));
+		}
+	}
+
+	void opensslPrivateDecryptUsesTheSameAuthentication()
+	{
+		prompt->answers = {pw_ok};
+		{
+			TokenKey key;
+			QVERIFY(key.isValid());
+			QCOMPARE(key.decryptThroughOpenSSL(), 3);
+		}
+		QCOMPARE(trace.attributeReads, 1);
+		QCOMPARE(trace.contextLogins, 1);
+		QCOMPARE(trace.decryptions, 1);
+		QCOMPARE(prompt->calls, 1);
+		QVERIFY(trace.correctPin);
+		checkAdjacent(trace.providerCalls, "decrypt-init", "context-login");
+		checkAdjacent(trace.providerCalls, "context-login", "decrypt");
+	}
+
+	void ordinaryOrMissingAttributeDecrypts_data()
+	{
+		QTest::addColumn<int>("reply");
+		QTest::newRow("false") << int(AttributeReply::Ordinary);
+		QTest::newRow("missing") << int(AttributeReply::Missing);
+	}
+
+	void ordinaryOrMissingAttributeDecrypts()
+	{
+		QFETCH(int, reply);
+		trace.attribute = AttributeReply(reply);
+		{
+			TokenKey key;
+			QVERIFY(key.isValid());
+			QCOMPARE(key.decrypt(), 3);
+		}
+		QCOMPARE(trace.attributeReads, 1);
+		QCOMPARE(trace.contextLogins, 0);
+		QCOMPARE(trace.ordinaryLogins, 0);
+		QCOMPARE(trace.decryptions, 1);
+		QCOMPARE(prompt->calls, 0);
+		QCOMPARE(trace.sessions, 0);
+		checkAdjacent(trace.providerCalls, "decrypt-init", "decrypt");
+	}
+
+	void cancellationStopsDecryption()
+	{
+		prompt->answers = {pw_cancel};
+		{
+			TokenKey key;
+			QVERIFY(key.isValid());
+			QCOMPARE(key.decrypt(), -1);
+		}
+		QCOMPARE(prompt->calls, 1);
+		QCOMPARE(trace.contextLogins, 0);
+		QCOMPARE(trace.decryptions, 0);
+		QCOMPARE(trace.sessions, 0);
+		QVERIFY(trace.providerCalls.contains("decrypt-init"));
+		QVERIFY(!trace.providerCalls.contains("decrypt"));
+	}
+
+	void failedDecryptInitDoesNotPromptOrRetry()
+	{
+		trace.decryptInitResult = CKR_USER_NOT_LOGGED_IN;
+		{
+			TokenKey key;
+			QVERIFY(key.isValid());
+			QCOMPARE(key.decrypt(), -1);
+		}
+		QCOMPARE(trace.attributeReads, 1);
+		QCOMPARE(trace.providerCalls.count("decrypt-init"), 1);
+		QCOMPARE(trace.contextLogins, 0);
+		QCOMPARE(trace.decryptions, 0);
+		QCOMPARE(prompt->calls, 0);
+		QCOMPARE(trace.sessions, 0);
+	}
+
+	void rejectedPinStopsDecryption_data()
+	{
+		QTest::addColumn<qulonglong>("loginResult");
+		QTest::newRow("incorrect-pin") << qulonglong(CKR_PIN_INCORRECT);
+		QTest::newRow("already-logged-in") << qulonglong(CKR_USER_ALREADY_LOGGED_IN);
+	}
+
+	void rejectedPinStopsDecryption()
+	{
+		QFETCH(qulonglong, loginResult);
+		prompt->answers = {pw_ok};
+		trace.loginResult = CK_RV(loginResult);
+		{
+			TokenKey key;
+			QVERIFY(key.isValid());
+			QCOMPARE(key.decrypt(), -1);
+		}
+		QCOMPARE(prompt->calls, 1);
+		QCOMPARE(trace.contextLogins, 1);
+		QCOMPARE(trace.decryptions, 0);
+		QCOMPARE(trace.sessions, 0);
+		QVERIFY(trace.correctPin);
+		QVERIFY(!trace.providerCalls.contains("decrypt"));
+	}
+
+	void databasePasswordIsNotTheDecryptionPin()
+	{
+		const QByteArray databasePassword("mock-database-password");
+		PwDialogCore::cmdline_passwd = databasePassword;
+		prompt->answers = {pw_ok};
+		{
+			TokenKey key;
+			QVERIFY(key.isValid());
+			QCOMPARE(key.decrypt(), 3);
+		}
+		QCOMPARE(prompt->calls, 1);
+		QCOMPARE(trace.contextLogins, 1);
+		QCOMPARE(trace.decryptions, 1);
+		QVERIFY(trace.correctPin);
+		QCOMPARE(QByteArray(PwDialogCore::cmdline_passwd), databasePassword);
+	}
+
+	void protectedAuthenticationPathDecrypts_data()
+	{
+		QTest::addColumn<bool>("gui");
+		QTest::newRow("console") << false;
+		QTest::newRow("gui") << true;
+	}
+
+	void protectedAuthenticationPathDecrypts()
+	{
+		QFETCH(bool, gui);
+		is_gui_app = gui;
+		trace.protectedPath = true;
+		{
+			TokenKey key;
+			QVERIFY(key.isValid());
+			QCOMPARE(key.decrypt(), 3);
+		}
+		QCOMPARE(prompt->calls, 0);
+		QCOMPARE(trace.contextLogins, 1);
+		QCOMPARE(trace.decryptions, 1);
+		QVERIFY(trace.correctPin);
+		checkAdjacent(trace.providerCalls, "decrypt-init", "context-login");
+		checkAdjacent(trace.providerCalls, "context-login", "decrypt");
+	}
+
+	void invalidAttributeStopsDecryption_data()
+	{
+		QTest::addColumn<int>("reply");
+		QTest::newRow("malformed") << int(AttributeReply::Malformed);
+		QTest::newRow("noncanonical") << int(AttributeReply::Noncanonical);
+		QTest::newRow("provider-error") << int(AttributeReply::Failed);
+	}
+
+	void invalidAttributeStopsDecryption()
+	{
+		QFETCH(int, reply);
+		trace.attribute = AttributeReply(reply);
+		{
+			TokenKey key;
+			QVERIFY(key.isValid());
+			QCOMPARE(key.decrypt(), -1);
+		}
+		QCOMPARE(trace.attributeReads, 1);
+		QCOMPARE(prompt->calls, 0);
+		QCOMPARE(trace.contextLogins, 0);
+		QCOMPARE(trace.decryptions, 0);
+		QCOMPARE(trace.sessions, 0);
+		QVERIFY(!trace.providerCalls.contains("decrypt-init"));
 	}
 };
 

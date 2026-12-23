@@ -287,7 +287,7 @@ QString pkcs11::tokenLogin(const QString &name, bool so, bool force)
 	return QString(pin);
 }
 
-bool pkcs11::contextLogin(const tkInfo &info)
+bool pkcs11::contextLogin(const tkInfo &info, ContextOperation operation)
 {
 	if (info.protAuthPath()) {
 		if (!IS_GUI_APP) {
@@ -311,9 +311,10 @@ bool pkcs11::contextLogin(const tkInfo &info)
 	}
 
 	Passwd pin;
-	pass_info prompt(XCA_TITLE,
-		QObject::tr("Please enter the PIN of the token %1 for this signature")
-			.arg(info.label()));
+	const QString text = operation == ContextOperation::Signature ?
+		QObject::tr("Please enter the PIN of the token %1 for this signature") :
+		QObject::tr("Please enter the PIN of the token %1 for this decryption");
+	pass_info prompt(XCA_TITLE, text.arg(info.label()));
 	prompt.setPin();
 	if (PwDialogCore::execute(&prompt, &pin, false) != pw_ok)
 		return false;
@@ -659,24 +660,82 @@ QList<CK_OBJECT_HANDLE> pkcs11::objectList(pk11_attlist &atts) const
 	return list;
 }
 
+bool pkcs11::readAlwaysAuthenticate(CK_BBOOL *value)
+{
+	CK_RV rv;
+	*value = CK_FALSE;
+	CK_ATTRIBUTE attribute = { CKA_ALWAYS_AUTHENTICATE,
+		value, sizeof(*value) };
+
+	// An absent attribute has the PKCS#11 default value CK_FALSE.
+	CALL_P11_C(p11slot.lib, C_GetAttributeValue, session, p11obj,
+			&attribute, 1);
+	if (rv == CKR_ATTRIBUTE_TYPE_INVALID) {
+		*value = CK_FALSE;
+		return true;
+	}
+	if (rv != CKR_OK) {
+		// A failed read cannot establish that per-operation login is unnecessary.
+		qWarning() << "Unable to read CKA_ALWAYS_AUTHENTICATE:"
+			<< pk11errorString(rv);
+		return false;
+	}
+	if (attribute.ulValueLen != sizeof(CK_BBOOL) ||
+		(*value != CK_FALSE && *value != CK_TRUE)) {
+		qWarning() << "Invalid CKA_ALWAYS_AUTHENTICATE value";
+		return false;
+	}
+	return true;
+}
+
 int pkcs11::decrypt(int flen, const unsigned char *from,
 			unsigned char *to, int tolen, unsigned long m)
 {
 	CK_MECHANISM mech;
 	CK_ULONG size = tolen;
 	CK_RV rv;
+	CK_BBOOL alwaysAuthenticate;
+	tkInfo info;
+
+	if (session == CK_INVALID_HANDLE ||
+		!readAlwaysAuthenticate(&alwaysAuthenticate))
+		return -1;
+	if (alwaysAuthenticate != CK_FALSE) {
+		rv = tokenInfo(p11slot, &info);
+		if (rv != CKR_OK) {
+			qWarning() << "Unable to read token information:"
+				<< pk11errorString(rv);
+			return -1;
+		}
+	}
 
 	memset(&mech, 0, sizeof(mech));
 	mech.mechanism = m;
 
 	CALL_P11_C(p11slot.lib, C_DecryptInit, session, &mech, p11obj);
-	if (rv == CKR_OK)
-		CALL_P11_C(p11slot.lib, C_Decrypt, session,
-			(CK_BYTE *)from, flen, to, &size);
-
 	if (rv != CKR_OK) {
-		qDebug() << "Error: C_Decrypt(init):"
-			 << pk11errorString(rv);
+		qDebug() << "Error: C_DecryptInit:" << pk11errorString(rv);
+		return -1;
+	}
+	if (alwaysAuthenticate != CK_FALSE) {
+		bool authenticated = false;
+		try {
+			authenticated = contextLogin(info, ContextOperation::Decryption);
+		} catch (const errorEx &err) {
+			qWarning() << err.getString();
+		} catch (enum open_result) {
+			qWarning() << "PKCS#11 context authentication unavailable";
+		}
+		if (!authenticated) {
+			// Closing the session also ends the initialized decrypt operation.
+			try { closeSession(p11slot); } catch (...) { }
+			return -1;
+		}
+	}
+	CALL_P11_C(p11slot.lib, C_Decrypt, session,
+			(CK_BYTE *)from, flen, to, &size);
+	if (rv != CKR_OK) {
+		qDebug() << "Error: C_Decrypt:" << pk11errorString(rv);
 		return -1;
 	}
 	return size;
@@ -688,28 +747,12 @@ int pkcs11::encrypt(int flen, const unsigned char *from,
 	CK_MECHANISM mech;
 	CK_ULONG size = tolen;
 	CK_RV rv;
-	CK_BBOOL alwaysAuthenticate = CK_FALSE;
-	CK_ATTRIBUTE attribute = { CKA_ALWAYS_AUTHENTICATE,
-		&alwaysAuthenticate, sizeof(alwaysAuthenticate) };
+	CK_BBOOL alwaysAuthenticate;
 	tkInfo info;
 
-	if (session == CK_INVALID_HANDLE)
+	if (session == CK_INVALID_HANDLE ||
+		!readAlwaysAuthenticate(&alwaysAuthenticate))
 		return -1;
-
-	// An absent attribute has the PKCS#11 default value CK_FALSE.
-	CALL_P11_C(p11slot.lib, C_GetAttributeValue, session, p11obj,
-			&attribute, 1);
-	if (rv == CKR_ATTRIBUTE_TYPE_INVALID) {
-		alwaysAuthenticate = CK_FALSE;
-	} else if (rv != CKR_OK) {
-		qWarning() << "Unable to read CKA_ALWAYS_AUTHENTICATE:"
-			<< pk11errorString(rv);
-		return -1;
-	} else if (attribute.ulValueLen != sizeof(CK_BBOOL) ||
-		(alwaysAuthenticate != CK_FALSE && alwaysAuthenticate != CK_TRUE)) {
-		qWarning() << "Invalid CKA_ALWAYS_AUTHENTICATE value";
-		return -1;
-	}
 	if (alwaysAuthenticate != CK_FALSE) {
 		rv = tokenInfo(p11slot, &info);
 		if (rv != CKR_OK) {
@@ -730,7 +773,7 @@ int pkcs11::encrypt(int flen, const unsigned char *from,
 	if (alwaysAuthenticate != CK_FALSE) {
 		bool authenticated = false;
 		try {
-			authenticated = contextLogin(info);
+			authenticated = contextLogin(info, ContextOperation::Signature);
 		} catch (const errorEx &err) {
 			qWarning() << err.getString();
 		} catch (enum open_result) {
