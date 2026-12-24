@@ -126,31 +126,34 @@ public:
 		// issue to generate Domain Parameters
 		return manufacturerID() == "nCipher Corp. Ltd";
 	}
-	QList<QStringList> fixed_ids() const
+	struct FixedId {
+		QString name;
+		QByteArray id;
+	};
+	QList<FixedId> fixed_ids() const
 	{
-		// Yubi keys have fixed set of IDs
-		// Use QStringList to not invent a new type: (QString + unsigned)
-		static const QList<QStringList> ids {
-			{ "9a: PIV Authentication", "1" },
-			{ "9c: Digital Signature", "2" },
-			{ "9d: Key Management", "3" },
-			{ "9e: Card Authentication", "4" }
+		// Keep CKA_ID as bytes, independent of the displayed key reference.
+		static const QList<FixedId> ids {
+			{ "9a: PIV Authentication", QByteArray(1, 1) },
+			{ "9c: Digital Signature", QByteArray(1, 2) },
+			{ "9d: Key Management", QByteArray(1, 3) },
+			{ "9e: Card Authentication", QByteArray(1, 4) }
 		};
 		if (manufacturerID() == "Yubico (www.yubico.com)") {
 			if (model() == "YubiKey NEO")
 				return ids;
 			if (model() == "YubiKey YK4" || model() == "YubiKey YK5") {
-				QList<QStringList> retired(ids);
+				QList<FixedId> retired(ids);
 				for (int i=0; i< 20; i++)
-					retired.append(QStringList {
+					retired.append(FixedId {
 						QString("%1: Retired Key %2")
 								.arg(i+0x82, 0, 16).arg(i+1),
-						QString::number(i + 5)
+						QByteArray(1, char(i + 5))
 					});
 				return retired;
 			}
 		}
-		return QList<QStringList>();
+		return {};
 	}
 };
 
