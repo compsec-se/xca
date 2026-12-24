@@ -20,7 +20,14 @@ Snapshot of 24 December 2026. The code branches below are **local Git commits on
 
 P3a.1 and P3b.2 passed their standalone suites, and the detached combined checkout at `75107861` passed all 16 CTest targets. Do not treat this stack as one upstream PR.
 
-## P5 test-only baseline
+## P5 implementation and original regression baseline
+
+| Change | Local branch tip | Base | Submission draft |
+| --- | --- | --- | --- |
+| P5a · Read-only observation | `feat/observe-pkcs11-destination` `0103fb6f` | P1b.2 plus search cleanup `7e9d7532` | [Draft](drafts/P5a.md) |
+| P5b · Destination status and refresh | `feat/show-pkcs11-destination-status` `815990cc` | P5a | [Draft](drafts/P5b.md) |
+
+Both standalone suites passed 8/8 CTest targets. P5a passed 72 token outcomes and P5b passed 86. The original failing regression branch remains separate. See [verification](VERIFICATION.md#p5-destination-observation-baseline) for results and scope.
 
 The [P5 analysis](analysis/P5.md) records local `test/pkcs11-destination-visibility` commit `b3ef3087`, based directly on P1b.2 `2e0334ac`. This is a deliberately failing regression branch, not a production change or a ready PR candidate. The unmodified parent passed 8/8 CTest targets; after the new tests, 7/8 targets pass and `test_token` reports 60 passing and 10 failing Qt cases. Nine preview cases stop at the missing `keyStatus` field after initial zero-call checks, so later search and display assertions have not run. One case exposes incomplete `C_FindObjects` cleanup. The detached combined checkout at `44a5552c` passed 15/16 CTest targets; its QtTest XML records 112 passing and 10 failing cases. No P5 hardware work or publication has occurred.
 

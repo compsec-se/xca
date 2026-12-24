@@ -118,4 +118,14 @@ Each check explicitly clicked No. The five rows remained visible, and the RSA-30
 
 ## P5 destination observation baseline
 
+| Local build | CTest | Token outcomes |
+| --- | --- | --- |
+| [P5a](drafts/P5a.md) `0103fb6f` | 8/8 | 72/72 |
+| [P5b](drafts/P5b.md) `815990cc` | 8/8 | 86/86 |
+| Integrated `0ed461fc` | 16/16 | 138/138 |
+
+All ten original failures pass in P5b and the integrated build. The integrated version retains the P3 policy check before opening a session. The Windows tests use a recording module for fixed IDs. A disposable SoftHSM 2.7 token also passed the automatic-ID path in P5b, including cancellation, RSA-3072 generation and a CSR verified with XCA and OpenSSL. No physical device was used.
+
+### Original test-only results
+
 The [P5 analysis](analysis/P5.md) describes the local test-only commit `b3ef3087` on P1b.2. The unmodified parent passed 8/8 CTest targets. With the new tests, 7/8 targets pass; `test_token` reports 60 passing and 10 failing Qt cases. Nine preview failures stop at the missing `keyStatus` field after zero session, login, generation and creation checks. Later search and display assertions did not run. One failure exposes missing `C_FindObjectsFinal` cleanup after a `C_FindObjects` error. The detached combined checkout at `44a5552c` passed 15/16 CTest targets; its QtTest XML records 112 passing and 10 failing cases. These results do not prove a read-only preview or absence of random-generator calls; no physical token was used for P5.
