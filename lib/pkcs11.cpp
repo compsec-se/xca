@@ -760,12 +760,16 @@ QList<CK_OBJECT_HANDLE> pkcs11::objectList(pk11_attlist &atts) const
 		CALL_P11_C(p11slot.lib, C_FindObjects, session,
 				objects, 256, &len);
 		if (rv != CKR_OK)
-			pk11error("C_FindObjects", rv);
+			break;
 		for (i=0; i<len; i++)
 			list += objects[i];
 	} while (len);
 
+	// Always end an initialized search, preserving the original failure.
+	const CK_RV findResult = rv;
 	CALL_P11_C(p11slot.lib, C_FindObjectsFinal, session);
+	if (findResult != CKR_OK)
+		pk11error("C_FindObjects", findResult);
 	if (rv != CKR_OK)
 		pk11error("C_FindObjectsFinal", rv);
 
