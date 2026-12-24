@@ -22,8 +22,8 @@ The [fork workflow](https://github.com/compsec-se/xca/blob/4ce5552f2379ef143cae6
 
 | Published change | Local Windows results | Fork workflow |
 | --- | --- | --- |
-| P4 `21eec90a` | 7/7 standalone and 14/14 integrated CTest targets. The GUI test selected RSA 3072 and retained manual size entry. | [Run](https://github.com/compsec-se/xca/actions/runs/51571305219) |
-| P2a `c8e5c639` | 20/20 targeted mock outcomes, 9/9 standalone CTest targets and 14/14 on an integrated checkout. | [Run](https://github.com/compsec-se/xca/actions/runs/51571305163) |
+| P4 `21eec90a` | 7/7 standalone and 14/14 integrated CTest targets. The GUI test selected RSA 3072 and retained manual size entry. | [3/4 passed](https://github.com/compsec-se/xca/actions/runs/51571305219) |
+| P2a `c8e5c639` | 20/20 targeted mock outcomes, 9/9 standalone CTest targets and 14/14 on an integrated checkout. | [3/4 passed](https://github.com/compsec-se/xca/actions/runs/51571305163) |
 
 The workflow runs the console suite. P2a's management prompt test belongs to that suite. P4's focused GUI test ran locally. Neither change has been exercised on a physical token.
 
@@ -32,9 +32,9 @@ The workflow runs the console suite. P2a's management prompt test belongs to tha
 | Ubuntu | 5.15.2 | [Passed](https://github.com/compsec-se/xca/actions/runs/51571305219/job/159390427240) | [Passed](https://github.com/compsec-se/xca/actions/runs/51571305163/job/159390427499) |
 | Ubuntu | 6.10.1 | [Passed](https://github.com/compsec-se/xca/actions/runs/51571305219/job/159390427654) | [Passed](https://github.com/compsec-se/xca/actions/runs/51571305163/job/159390427458) |
 | Windows | 5.15.2 | [Passed](https://github.com/compsec-se/xca/actions/runs/51571305219/job/159390427587) | [Passed](https://github.com/compsec-se/xca/actions/runs/51571305163/job/159390427010) |
-| macOS | 6.10.1 | [Queued](https://github.com/compsec-se/xca/actions/runs/51571305219/job/159390427492) | [Queued](https://github.com/compsec-se/xca/actions/runs/51571305163/job/159390427487) |
+| macOS | 6.10.1 | [Cancelled](https://github.com/compsec-se/xca/actions/runs/51571305219/job/159400714269) | [Cancelled](https://github.com/compsec-se/xca/actions/runs/51571305163/job/159400730859) |
 
-At the preliminary check on 24 December 2026, six jobs and their Test steps had passed. Both macOS jobs were queued. Consult the run links for final conclusions.
+GitHub cancelled the first macOS jobs on [P4](https://github.com/compsec-se/xca/actions/runs/51571305219/job/159390427492) and [P2a](https://github.com/compsec-se/xca/actions/runs/51571305163/job/159390427487) before any build or test step. The annotations reported insufficient hosted macOS ARM64 capacity. Only those jobs were retried, on the same commits. All six Ubuntu and Windows jobs and their Test steps passed. Neither macOS retry reached a runner. Both workflows ended in failure and macOS remains unverified.
 
 ## Newer local-only verification
 
