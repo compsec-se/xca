@@ -20,6 +20,7 @@
 #include "ui_SelectToken.h"
 
 #include <QThread>
+#include <QFileInfo>
 #include <QPushButton>
 #include <QSharedPointer>
 
@@ -413,8 +414,11 @@ struct pki_scard::KeyDestination {
 		p11.checkFixedKeyId(id, description);
 	}
 
-	void authorize(pkcs11 &p11) const
+	void authorize(pkcs11 &p11, const slotid &slot) const
 	{
+		// Fixed destinations are selected before opening the write session.
+		if (fixed)
+			p11.startSession(slot, true);
 		check(p11);
 		if (!p11.tokenLoginForModification())
 			throw errorEx();
@@ -434,7 +438,11 @@ void pki_scard::store_token(const slotid &slot, EVP_PKEY *pkey)
 	priv_atts = objectAttributesNoId(pkey, true);
 
 	pkcs11 p11;
-	p11.startSession(slot, true);
+	const tkInfo ti = p11.tokenInfo(slot);
+	const bool fixed = !ti.fixed_ids().isEmpty();
+	p11.startSession(slot, !fixed);
+	if (!ti.sameToken(p11.tokenInfo()))
+		throw errorEx(tr("The selected token has changed."));
 
 	QList<CK_OBJECT_HANDLE> objs = p11.objectList(pub_atts);
 	if (objs.count() == 0)
@@ -444,7 +452,9 @@ void pki_scard::store_token(const slotid &slot, EVP_PKEY *pkey)
 		load_token(p11, objs[0]);
 		return;
 	}
-	const auto destination = select_id(p11);
+	if (fixed)
+		p11.closeSession(slot);
+	const auto destination = select_id(p11, slot, ti);
 	const auto &new_id = destination.id;
 
 	pub_atts << new_id <<
@@ -499,7 +509,7 @@ void pki_scard::store_token(const slotid &slot, EVP_PKEY *pkey)
 
 	}
 
-	destination.authorize(p11);
+	destination.authorize(p11, slot);
 	try {
 		p11.createObject(pub_atts);
 	} catch (errorEx &e) {
@@ -642,9 +652,62 @@ public:
 	}
 };
 
-pki_scard::KeyDestination pki_scard::select_id(const pkcs11 &p11) const
+static QString visibleKeyType(CK_KEY_TYPE type)
 {
-	const tkInfo ti = p11.tokenInfo();
+	switch (type) {
+	case CKK_RSA: return "RSA";
+	case CKK_EC: return "EC";
+	case CKK_DSA: return "DSA";
+	case CKK_EC_EDWARDS: return "Edwards";
+	case CK_UNAVAILABLE_INFORMATION: return pki_scard::tr("unknown type");
+	default: return QString("CKA_KEY_TYPE 0x%1").arg(type, 0, 16);
+	}
+}
+
+static QString keyVisibility(const pkcs11::DestinationInfo &info)
+{
+	const auto &pub = info.publicKeys;
+	const auto &priv = info.privateKeys;
+	if (pub.count < 0 || priv.count < 0)
+		return pki_scard::tr("Key status unknown");
+	QStringList lines;
+	if (pub.count == 1)
+		lines << pki_scard::tr("Visible public key (%1)").arg(visibleKeyType(pub.type));
+	else if (pub.count > 1)
+		lines << pki_scard::tr("%1 visible public keys").arg(pub.count);
+	if (priv.count == 1)
+		lines << pki_scard::tr("Visible private key (%1)").arg(visibleKeyType(priv.type));
+	else if (priv.count > 1)
+		lines << pki_scard::tr("%1 visible private keys").arg(priv.count);
+	return lines.isEmpty() ? pki_scard::tr("No visible keys") : lines.join('\n');
+}
+
+static QString certificateVisibility(const pkcs11::DestinationInfo &info)
+{
+	if (info.certificates < 0)
+		return pki_scard::tr("Certificate status unknown");
+	if (!info.certificates)
+		return pki_scard::tr("No visible certificates");
+	QStringList lines;
+	if (info.storedCertificates == 1)
+		lines << pki_scard::tr("Visible stored certificate");
+	else if (info.storedCertificates > 1)
+		lines << pki_scard::tr("%1 visible stored certificates").arg(info.storedCertificates);
+	if (info.sessionCertificates == 1)
+		lines << pki_scard::tr("Visible session certificate");
+	else if (info.sessionCertificates > 1)
+		lines << pki_scard::tr("%1 visible session certificates").arg(info.sessionCertificates);
+	const int unknown = info.certificates - info.storedCertificates - info.sessionCertificates;
+	if (unknown == 1)
+		lines << pki_scard::tr("Visible certificate with unknown storage");
+	else if (unknown > 1)
+		lines << pki_scard::tr("%1 visible certificates with unknown storage").arg(unknown);
+	return lines.join('\n');
+}
+
+pki_scard::KeyDestination pki_scard::select_id(const pkcs11 &p11,
+					const slotid &slot, const tkInfo &ti) const
+{
 	const auto ids = ti.fixed_ids();
 	if (ids.isEmpty())
 		return { p11.findUniqueID(CKO_PUBLIC_KEY), ti, false, {} };
@@ -659,21 +722,50 @@ pki_scard::KeyDestination pki_scard::select_id(const pkcs11 &p11) const
 	ui.TextLabel1->setText(ti.displayName());
 	ui.tokenBox->setAccessibleName(tr("Key slot"));
 	ui.tokenBox->addItem(tr("Select a key slot"));
-	for (const auto &item : ids) {
-		const pk11_attr_data id(CKA_ID, item[1].toULong());
-		const QByteArray bytes = id.getData();
-		ui.tokenBox->addItem(tr("%1 (CKA_ID %2)").arg(item[0],
-			QString::fromLatin1(bytes.toHex().toUpper())), bytes);
+	for (const auto &item : ids)
+		ui.tokenBox->addItem(tr("%1 (CKA_ID %2)").arg(item.name,
+			QString::fromLatin1(item.id.toHex().toUpper())), item.id);
+	auto *context = new QLabel(&dialog);
+	context->setTextFormat(Qt::PlainText);
+	context->setAlignment(Qt::AlignCenter);
+	context->setText(tr("%1 (PKCS#11 slot %2)").arg(
+		QFileInfo(slot.lib->filename()).fileName(), QString::number(slot.id)));
+	ui.verticalLayout->insertWidget(ui.verticalLayout->indexOf(ui.tokenBox), context);
+	int row = ui.verticalLayout->indexOf(ui.tokenBox) + 1;
+	auto *key = new QLabel(&dialog);
+	auto *cert = new QLabel(&dialog);
+	key->setObjectName("keyStatus");
+	cert->setObjectName("certificateStatus");
+	for (auto *label : {key, cert}) {
+		label->setTextFormat(Qt::PlainText);
+		ui.verticalLayout->insertWidget(row++, label);
 	}
-	auto *hint = new QLabel(tr("XCA can only check for visible keys and certificates."), &dialog);
-	ui.verticalLayout->insertWidget(ui.verticalLayout->indexOf(ui.tokenBox) + 1, hint);
+	auto *hint = new QLabel(tr("Some objects may be hidden until login. "
+				"XCA checks again before writing."), &dialog);
+	hint->setWordWrap(true);
+	ui.verticalLayout->insertWidget(row, hint);
 
+	auto *refresh = ui.buttonBox->addButton(tr("Refresh"), QDialogButtonBox::ActionRole);
+	refresh->setObjectName("refreshDestination");
+	refresh->setAutoDefault(false);
 	auto *ok = ui.buttonBox->button(QDialogButtonBox::Ok);
-	ok->setEnabled(false);
+	auto update = [box = ui.tokenBox, &slot, &ti, key, cert, refresh, ok]() {
+		const QByteArray id = box->currentData().toByteArray();
+		ok->setEnabled(!id.isEmpty());
+		refresh->setEnabled(!id.isEmpty());
+		if (id.isEmpty()) {
+			key->clear();
+			cert->clear();
+			return;
+		}
+		const auto info = pkcs11::observeDestination(slot, ti, id);
+		key->setText(keyVisibility(info));
+		cert->setText(certificateVisibility(info));
+	};
 	connect(ui.tokenBox, QOverload<int>::of(&QComboBox::currentIndexChanged),
-		ok, [ok, box = ui.tokenBox](int) {
-			ok->setEnabled(!box->currentData().toByteArray().isEmpty());
-		});
+			&dialog, update);
+	connect(refresh, &QPushButton::clicked, &dialog, update);
+	update();
 	if (dialog.exec() != QDialog::Accepted)
 		throw errorEx();
 	const QByteArray id = ui.tokenBox->currentData().toByteArray();
@@ -687,11 +779,17 @@ void pki_scard::generate(const keyjob &task)
 	pk11_attlist atts;
 
 	pkcs11 p11;
-	p11.startSession(task.slot, true);
-	p11.getRandom();
-
-	const auto destination = select_id(p11);
-	destination.authorize(p11);
+	const tkInfo ti = p11.tokenInfo(task.slot);
+	if (ti.fixed_ids().isEmpty()) {
+		p11.startSession(task.slot, true);
+		if (!ti.sameToken(p11.tokenInfo()))
+			throw errorEx(tr("The selected token has changed."));
+		p11.getRandom();
+	}
+	const auto destination = select_id(p11, task.slot, ti);
+	destination.authorize(p11, task.slot);
+	if (destination.fixed)
+		p11.getRandom();
 
 	XcaProgress progress;
 	keygenThread kt(task, getIntName(), &p11, destination.id);

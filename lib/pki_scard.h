@@ -26,7 +26,8 @@ class pki_scard: public pki_key
 {
 		Q_OBJECT
 		struct KeyDestination;
-		KeyDestination select_id(const pkcs11 &p11) const;
+		KeyDestination select_id(const pkcs11 &p11, const slotid &slot,
+					const tkInfo &ti) const;
 
 	protected:
 		QString card_serial{};

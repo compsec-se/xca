@@ -5,6 +5,7 @@
 #include <QDialogButtonBox>
 #include <QLabel>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
@@ -369,8 +370,10 @@ private slots:
 		QCOMPARE(calls.loginChecks, int(choice != RejectSlot));
 		QCOMPARE(passwords->expect_idx, int(choice != RejectSlot && !authorized));
 		QCOMPARE(calls.login, 0);
-		if (!calls.fixedIds)
+		if (!calls.fixedIds) {
 			QCOMPARE(calls.searches, 1); // findUniqueID only
+			QCOMPARE(calls.readOnly, 0);
+		}
 		QCOMPARE(calls.create, 0);
 		QCOMPARE(done, 0);
 		QVERIFY(keys->getAllKeys().isEmpty());
@@ -551,6 +554,7 @@ private slots:
 			row("session-cert", SessionCertificate, "session certificate");
 			row("after-login", PrivateAfterLogin, "82: Retired Key 1 (CKA_ID 05)", true);
 			row("authorized", ChangedWhileAuthorized, "82: Retired Key 1 (CKA_ID 05)");
+			row("swapped-after-preview", WrongToken, "token has changed");
 			row("token-changed", TokenChanged, "token has changed", true);
 			row("token-removed", TokenRemoved, "CKR_TOKEN_NOT_PRESENT", true);
 			row("init-error", InitError, "C_FindObjectsInit");
@@ -615,6 +619,11 @@ private slots:
 		QCOMPARE(calls.create, copy && scenario == Empty ? 2 : 0);
 		QCOMPARE(calls.login, int(login));
 		QCOMPARE(calls.loginChecks, int(login || scenario == ChangedWhileAuthorized));
+		if (scenario == WrongToken) {
+			QVERIFY(calls.readOnly > 0);
+			QCOMPARE(calls.random, 0);
+			QCOMPARE(calls.destroy, 0);
+		}
 		QCOMPARE(passwords->expect_idx, int(login));
 		QVERIFY2(failure.contains(error), qPrintable(failure));
 		QVERIFY(!failure.contains("12345"));
@@ -627,6 +636,217 @@ private slots:
 			QCOMPARE(calls.publicId, id);
 			QCOMPARE(calls.privateId, id);
 		}
+	}
+
+	void copyRequiresDuplicateCheck()
+	{
+		pkcs11_lib module(MOCK_PKCS11);
+		QVERIFY(module.isLoaded());
+		installMock(module.ptr());
+		calls = {};
+		calls.fixedIds = true;
+		calls.scenario = OpenError;
+		CopyFixture card;
+		QVERIFY(card.getPubKey());
+		QObject observer;
+		bool shown = false;
+		chooseSlot(&observer, "82:", true, shown);
+		try {
+			card.store_token(slotid(&module, 1), card.getPubKey());
+			QFAIL("Copy continued without a duplicate check");
+		} catch (const errorEx &err) {
+			QVERIFY(err.getString().contains("C_OpenSession"));
+		}
+		QVERIFY(!shown);
+		QCOMPARE(calls.readOnly, 1);
+		QCOMPARE(calls.readWrite, 0);
+		QCOMPARE(calls.login, 0);
+		QCOMPARE(calls.create, 0);
+		QCOMPARE(calls.sessions, 0);
+	}
+
+	void refreshDestination_data()
+	{
+		QTest::addColumn<bool>("copy");
+		QTest::newRow("generate") << false;
+		QTest::newRow("copy") << true;
+	}
+
+	void refreshDestination()
+	{
+		QFETCH(bool, copy);
+		pkcs11_lib module(MOCK_PKCS11);
+		QVERIFY(module.isLoaded());
+		installMock(module.ptr());
+		calls = {};
+		calls.fixedIds = true;
+		const QByteArray id(1, 5);
+		calls.objects = {{CKO_PUBLIC_KEY, id}, {CKO_PRIVATE_KEY, id, 1, true, CKK_EC},
+				{CKO_CERTIFICATE, id}, {CKO_CERTIFICATE, id, 1, false}};
+		messages->errors.clear();
+		passwords->setExpectations({});
+		bool shown = false;
+		QObject observer;
+		QTimer::singleShot(0, &observer, [&]() {
+			auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+			QVERIFY(dialog);
+			// Close the modal dialog even if a check fails below.
+			QTimer::singleShot(0, dialog, &QDialog::reject);
+			auto *box = dialog->findChild<QComboBox *>("tokenBox");
+			auto *key = dialog->findChild<QLabel *>("keyStatus");
+			auto *cert = dialog->findChild<QLabel *>("certificateStatus");
+			auto *refresh = dialog->findChild<QPushButton *>("refreshDestination");
+			auto *buttons = dialog->findChild<QDialogButtonBox *>();
+			auto *ok = buttons ? buttons->button(QDialogButtonBox::Ok) : nullptr;
+			QVERIFY(box && key && cert && refresh && ok);
+			QVERIFY(!refresh->isEnabled() && !ok->isEnabled());
+			box->setCurrentIndex(box->findData(id));
+			QVERIFY(refresh->isEnabled() && ok->isEnabled());
+			const auto text = key->text().toLower();
+			QVERIFY(text.contains("public") && text.contains("private"));
+			QVERIFY(text.contains("rsa") && text.contains(QRegularExpression("\\bec\\b")));
+			QVERIFY(cert->text().toLower().contains("stored"));
+			QVERIFY(cert->text().toLower().contains("session"));
+
+			calls.scenario = FindError;
+			refresh->click();
+			QVERIFY(key->text().toLower().contains("unknown"));
+			QVERIFY(!key->text().toLower().contains("rsa"));
+			QVERIFY(cert->text().toLower().contains("unknown"));
+			QVERIFY(!cert->text().toLower().contains("stored"));
+			calls.scenario = Empty;
+			refresh->click();
+			QCOMPARE(key->text().toLower(), text);
+			box->setCurrentIndex(box->findData(QByteArray(1, 2)));
+			QVERIFY(key->text().toLower().contains("no visible"));
+			QVERIFY(cert->text().toLower().contains("no visible"));
+			box->setCurrentIndex(box->findData(id));
+			QCOMPARE(key->text().toLower(), text);
+			box->setCurrentIndex(0);
+			QVERIFY(key->text().isEmpty() && cert->text().isEmpty());
+			QVERIFY(!refresh->isEnabled() && !ok->isEnabled());
+			shown = true;
+		});
+		keyjob job("RSA:3072");
+		job.slot = slotid(&module, 1);
+		auto *keys = Database.model<db_key>();
+		if (copy) {
+			CopyFixture card;
+			QVERIFY(card.getPubKey());
+			try {
+				card.store_token(job.slot, card.getPubKey());
+				QFAIL("Cancelled copy returned successfully");
+			} catch (const errorEx &err) {
+				QVERIFY(err.isEmpty());
+			}
+		} else {
+			QVERIFY(!keys->newKey(job, "preview"));
+		}
+		QVERIFY(shown);
+		QVERIFY(calls.readOnly > 0);
+		QCOMPARE(calls.readWrite, 0);
+		QCOMPARE(calls.sessions, 0);
+		QCOMPARE(calls.random, 0);
+		QCOMPARE(passwords->expect_idx, 0);
+		QCOMPARE(calls.login, 0);
+		QCOMPARE(calls.generate, 0);
+		QCOMPARE(calls.create, 0);
+		QCOMPARE(calls.destroy, 0);
+		QVERIFY(keys->getAllKeys().isEmpty());
+		QVERIFY(messages->errors.isEmpty());
+	}
+
+	void destinationPreview_data()
+	{
+		QTest::addColumn<Scenario>("scenario");
+		QTest::addColumn<QString>("keyState");
+		QTest::addColumn<QString>("certificateState");
+		QTest::newRow("public-key") << Public << QString("visible") << QString("no-visible");
+		QTest::newRow("private-key") << Private << QString("visible") << QString("no-visible");
+		QTest::newRow("stored-certificate") << Certificate << QString("no-visible") << QString("stored");
+		QTest::newRow("session-certificate") << SessionCertificate << QString("no-visible") << QString("session");
+		QTest::newRow("no-visible-objects") << Empty << QString("no-visible") << QString("no-visible");
+		QTest::newRow("private-hidden-until-login") << PrivateAfterLogin << QString("no-visible") << QString("no-visible");
+		QTest::newRow("search-init-error") << InitError << QString("unknown") << QString("unknown");
+		QTest::newRow("search-error") << FindError << QString("unknown") << QString("unknown");
+		QTest::newRow("search-final-error") << FinalError << QString("unknown") << QString("unknown");
+	}
+
+	void destinationPreview()
+	{
+		QFETCH(Scenario, scenario);
+		QFETCH(QString, keyState);
+		QFETCH(QString, certificateState);
+		pkcs11_lib module(MOCK_PKCS11);
+		QVERIFY(module.isLoaded());
+		installMock(module.ptr());
+		calls = {};
+		calls.fixedIds = true;
+		calls.scenario = scenario;
+		const QByteArray id(1, 5);
+		if (scenario == Public)
+			calls.objects.append(MockObject{CKO_PUBLIC_KEY, id});
+		if (scenario == Private)
+			calls.objects.append(MockObject{CKO_PRIVATE_KEY, id});
+		if (scenario == Certificate || scenario == SessionCertificate)
+			calls.objects.append(MockObject{CKO_CERTIFICATE, id, 1,
+							scenario == Certificate});
+		messages->errors.clear();
+		messages->notices.clear();
+		passwords->setExpectations({});
+
+		bool shown = false;
+		QString keyText, certificateText, selectedRow;
+		QObject observer;
+		QTimer::singleShot(0, &observer, [&]() {
+			auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+			auto *box = dialog ? dialog->findChild<QComboBox *>("tokenBox") : nullptr;
+			if (!box) {
+				if (dialog)
+					dialog->reject();
+				return;
+			}
+			const int index = box->findText("82:", Qt::MatchStartsWith);
+			shown = index > 0 && box->itemData(index).toByteArray() == id;
+			box->setCurrentIndex(index);
+			selectedRow = box->currentText();
+			QTimer::singleShot(0, dialog, [&, dialog]() {
+				const auto *key = dialog->findChild<QLabel *>("keyStatus");
+				const auto *certificate = dialog->findChild<QLabel *>("certificateStatus");
+				keyText = key ? key->text() : QString();
+				certificateText = certificate ? certificate->text() : QString();
+				dialog->reject();
+			});
+		});
+		keyjob job("RSA:3072");
+		job.slot = slotid(&module, 1);
+		QVERIFY(!Database.model<db_key>()->newKey(job, "preview"));
+		QVERIFY(shown);
+		QCOMPARE(calls.sessions, 0);
+		QCOMPARE(passwords->expect_idx, 0);
+		QCOMPARE(calls.login, 0);
+		QCOMPARE(calls.generate, 0);
+		QCOMPARE(calls.create, 0);
+		QVERIFY(messages->errors.isEmpty());
+		QVERIFY2(!keyText.isEmpty(), "The destination must show key visibility separately");
+		QVERIFY2(!certificateText.isEmpty(), "The destination must show certificate visibility separately");
+		QVERIFY2(calls.searches > 0, "The preview must inspect the selected token before login");
+
+		auto matches = [](const QString &text, const QString &state) {
+			const QString value = text.toLower();
+			if (state == "visible")
+				return value.contains("visible") && !value.contains("no visible") &&
+					!value.contains("none visible") && !value.contains("not visible");
+			if (state == "no-visible")
+				return value.contains("no visible") || value.contains("none visible") ||
+					value.contains("not visible");
+			return value.contains(state);
+		};
+		QVERIFY2(matches(keyText, keyState), qPrintable(keyText));
+		QVERIFY2(matches(certificateText, certificateState), qPrintable(certificateText));
+		const QString summary = (selectedRow + " " + keyText + " " + certificateText).toLower();
+		QVERIFY2(!summary.contains(QRegularExpression("\\b(free|empty|available)\\b")),
+			"A preview must not promise that the destination is free or empty");
 	}
 
 	void failedSearchEndsFindOperation()
