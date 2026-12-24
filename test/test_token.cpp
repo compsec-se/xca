@@ -579,6 +579,26 @@ private slots:
 			QCOMPARE(calls.privateId, id);
 		}
 	}
+
+	void failedSearchEndsFindOperation()
+	{
+		pkcs11_lib module(MOCK_PKCS11);
+		QVERIFY(module.isLoaded());
+		installMock(module.ptr());
+		calls = {};
+		calls.scenario = FindError;
+		pkcs11 p11;
+		p11.startSession(slotid(&module, 1), false);
+		pk11_attr_data id(CKA_ID, QByteArray(1, 5));
+		pk11_attlist atts(id);
+		atts << pk11_attr_ulong(CKA_CLASS, CKO_PUBLIC_KEY);
+		try {
+			p11.objectList(atts);
+			QFAIL("The mock search error was ignored");
+		} catch (const errorEx &) { }
+		QCOMPARE(calls.searches, 1);
+		QVERIFY2(!calls.active, "C_FindObjectsFinal or session cleanup is required after a search error");
+	}
 };
 
 QTEST_MAIN(test_token)
