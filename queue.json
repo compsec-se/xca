@@ -1,5 +1,5 @@
 {
-  "reviewedOn": "2026-12-21",
+  "reviewedOn": "2026-12-24",
   "upstream": "chris2511/xca",
   "target": "main",
   "reviewedMain": "3a012485bbbc583f17bf42ec3f8eec41c6a0a9d3",
@@ -74,6 +74,26 @@
       "upstreamPr": null,
       "draft": "drafts/D2.2.md",
       "run": 50677795186
+    },
+    {
+      "id": "P4",
+      "branch": "feat/offer-rsa3072-key-size",
+      "commit": "21eec90a8e061982c01173aef4572b501a3ff33c",
+      "parent": "3a012485bbbc583f17bf42ec3f8eec41c6a0a9d3",
+      "dependsOn": null,
+      "upstreamPr": null,
+      "draft": "drafts/P4.md",
+      "run": 51571305219
+    },
+    {
+      "id": "P2a",
+      "branch": "fix/clarify-piv-management-login",
+      "commit": "c8e5c639fb636d3990091ff543891c7ce5bbfcc7",
+      "parent": "0f6fecb7df44f4a5f6215f573f9e5e701f328b4c",
+      "dependsOn": "P1a",
+      "upstreamPr": null,
+      "draft": "drafts/P2a.md",
+      "run": 51571305163
     }
   ]
 }

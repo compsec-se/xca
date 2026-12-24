@@ -1,6 +1,6 @@
 # Verification notes
 
-[Review queue](README.md) · [D1](drafts/D1.md) · [P1b.1](drafts/P1b.1.md) · [P1b.2](drafts/P1b.2.md) · [D2.1](drafts/D2.1.md) · [D2.2](drafts/D2.2.md)
+[Review queue](README.md) · [D1](drafts/D1.md) · [P1b.1](drafts/P1b.1.md) · [P1b.2](drafts/P1b.2.md) · [D2.1](drafts/D2.1.md) · [D2.2](drafts/D2.2.md) · [P4](drafts/P4.md) · [P2a](drafts/P2a.md)
 
 ## Local builds
 
@@ -18,6 +18,24 @@ An isolated build of D1 combined with both P1b changes passed all 76 token entri
 
 The [fork workflow](https://github.com/compsec-se/xca/blob/4ce5552f2379ef143cae663223bb66b29dcfba0d/.github/workflows/cmake.yaml) runs the console suite. Use the individual [run links](README.md#changes) for CI outcomes. P1a's fork run used the same commit on a temporary branch. The [upstream #756 run](https://github.com/chris2511/xca/actions/runs/50607805484) reported `action_required` at review. Fork results are independent of upstream approval.
 
+## P4 and P2a
+
+| Published change | Local Windows results | Fork workflow |
+| --- | --- | --- |
+| P4 `21eec90a` | 7/7 standalone and 14/14 integrated CTest targets. The GUI test selected RSA 3072 and retained manual size entry. | [Run](https://github.com/compsec-se/xca/actions/runs/51571305219) |
+| P2a `c8e5c639` | 20/20 targeted mock outcomes, 9/9 standalone CTest targets and 14/14 on an integrated checkout. | [Run](https://github.com/compsec-se/xca/actions/runs/51571305163) |
+
+The workflow runs the console suite. P2a's management prompt test belongs to that suite. P4's focused GUI test ran locally. Neither change has been exercised on a physical token.
+
+| Platform | Qt | P4 | P2a |
+| --- | --- | --- | --- |
+| Ubuntu | 5.15.2 | [Passed](https://github.com/compsec-se/xca/actions/runs/51571305219/job/159390427240) | [Passed](https://github.com/compsec-se/xca/actions/runs/51571305163/job/159390427499) |
+| Ubuntu | 6.10.1 | [Passed](https://github.com/compsec-se/xca/actions/runs/51571305219/job/159390427654) | [Passed](https://github.com/compsec-se/xca/actions/runs/51571305163/job/159390427458) |
+| Windows | 5.15.2 | [Passed](https://github.com/compsec-se/xca/actions/runs/51571305219/job/159390427587) | [Passed](https://github.com/compsec-se/xca/actions/runs/51571305163/job/159390427010) |
+| macOS | 6.10.1 | [Queued](https://github.com/compsec-se/xca/actions/runs/51571305219/job/159390427492) | [Queued](https://github.com/compsec-se/xca/actions/runs/51571305163/job/159390427487) |
+
+At the preliminary check on 24 December 2026, six jobs and their Test steps had passed. Both macOS jobs were queued. Consult the run links for final conclusions.
+
 ## Newer local-only verification
 
 The [local candidates](LOCAL-WORK.md) below have **no fork CI run**. All results came from separate Windows x64 checkouts using synthetic inputs and disposable databases; the integrated checkouts are not submission branches.
@@ -27,8 +45,6 @@ The [local candidates](LOCAL-WORK.md) below have **no fork CI run**. All results
 | C1 and C2 | Frozen PKCS#11 mock cases passed 18/18 and 31/31 respectively. |
 | Final C1–C3 stack | All 38 CLI failure-reporting cases and the local GUI/console suite passed. The review still found separate debug-argument redaction and failed-import status work. |
 | C4 | Standalone: 13/13 CTest targets and 57/57 Qt issuance outcomes. Integrated checkout: 14/14 CTest targets. Synthetic CLI checks on the integrated executable: PostgreSQL 4/4 and MariaDB via ODBC 3/3. Each injected failure left no partial certificate or CSR update and an explicit retry succeeded. The MariaDB checks confirmed InnoDB for all XCA base tables; only PostgreSQL exercised a deferred commit fault. |
-| P2a | 20/20 targeted mock outcomes, 9/9 standalone CTest targets and 14/14 on an integrated checkout. No physical-token run. |
-| P4 | 7/7 standalone and 14/14 integrated CTest targets. The GUI test selected RSA 3072 and retained manual size entry. No physical-token run for this change. |
 | P3a | 11/11 standalone and 15/15 integrated CTest targets, including the PKCS#11 context-authentication mock, issuance tests and GUI suite. The mock also signs through OpenSSL's token-key callback. No physical-token or complete GUI/CLI signing run. |
 | P3b.1 | Targeted generation-policy mock passed 1/1; full standalone CTest passed 12/12 targets (11 console and one GUI). A detached combined checkout at `35a4c93d` passed 16/16 targets (15 console and one GUI), including context authentication, generation policy and issuance. The mock checks omitted defaults, one-byte private-template values, provider and firmware checks, and errors without a silent retry. No GUI policy controls, readback, complete GUI/CLI flow, or physical-token run. |
 | P3a.1 | Standalone Windows build passed 11/11 CTest targets (ten console and one GUI) at `90dfbc89`. The mock covers consecutive decryptions, OpenSSL's RSA private-decrypt callback, ordinary and missing attributes, cancellation, rejected authentication, malformed attributes, the protected path and database-password isolation. No physical-token or complete GUI/CLI flow. |

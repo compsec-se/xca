@@ -28,6 +28,8 @@ A pinned branch means its commit matches [queue.json](queue.json). Review the ac
 | [P1b.2](drafts/P1b.2.md) | 3 commits, 9 files | P1b.1 `8ea40553` | 1 commit, 5 files, +232/−51 |
 | [D2.1](drafts/D2.1.md) | 3 commits, 14 files | D1 `4ce5552f` | 1 commit, 7 files, +212/−34 |
 | [D2.2](drafts/D2.2.md) | 7 commits, 17 files | D2.1 + P1b.2 `ab8c47c2` | 1 commit, 3 files, +127/−10 |
+| [P4](drafts/P4.md) | 1 commit, 2 files | main `3a012485` | 1 commit, 2 files, +7/−1 |
+| [P2a](drafts/P2a.md) | 2 commits, 8 files | P1a `0f6fecb7` | 1 commit, 4 files, +398/−4 |
 
 D1 and P1b.1 each reduce to one commit against the reviewed [#756](https://github.com/chris2511/xca/pull/756) merge preview. Replaying only D1 on that preview produced the exact tested tree. P1b.2 needs P1b.1 as well. If [#718](https://github.com/chris2511/xca/pull/718) changes or lands, inspect `pki_scard::select_id()` and rerun the selector tests before using the P1b.2 draft.
 
