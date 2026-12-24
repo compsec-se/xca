@@ -8,6 +8,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
+#include <cstring>
 #include <openssl/evp.h>
 
 #include "lib/database_model.h"
@@ -29,21 +30,26 @@ struct MockObject {
 	QByteArray id;
 	CK_SLOT_ID slot = 1;
 	bool token = true;
+	CK_KEY_TYPE keyType = CKK_RSA;
 };
 
 enum Scenario { Empty, Public, Private, Certificate, SessionCertificate,
 	PrivateAfterLogin, ChangedWhileAuthorized, TokenChanged, TokenRemoved, LoginError,
-	InitError, FindError, FinalError, ErrorAfterLogin };
+	InitError, FindError, FinalError, ErrorAfterLogin,
+	MixedObjects, DuplicateKeys, AttributeError, BadLength,
+	OpenError, WrongToken, ChangedDuringSearch };
 Q_DECLARE_METATYPE(Scenario)
 
 static struct {
 	int sessions, loginChecks, login, generate, create;
+	int readOnly, readWrite, random, destroy;
 	bool fixedIds, authorized;
 	bool shortList;
 	QByteArray publicId, privateId;
 	Scenario scenario;
 	QList<MockObject> objects;
-	int matches, searches;
+	QList<CK_OBJECT_HANDLE> matches;
+	int searches;
 	bool active, checkId;
 } calls;
 
@@ -66,7 +72,9 @@ static void installMock(CK_FUNCTION_LIST *f)
 		*info = {};
 		if (calls.scenario == TokenRemoved && calls.login)
 			return CKR_TOKEN_NOT_PRESENT;
-		if (calls.scenario == TokenChanged && calls.login)
+		if ((calls.scenario == TokenChanged && calls.login) ||
+		    calls.scenario == WrongToken ||
+		    (calls.scenario == ChangedDuringSearch && calls.searches))
 			info->serialNumber[0] = '2';
 		if (!calls.fixedIds)
 			return CKR_OK;
@@ -79,8 +87,19 @@ static void installMock(CK_FUNCTION_LIST *f)
 				sizeof(info->model));
 		return CKR_OK;
 	};
-	f->C_OpenSession = [](CK_SLOT_ID slot, CK_FLAGS, void *, CK_NOTIFY,
+	f->C_OpenSession = [](CK_SLOT_ID slot, CK_FLAGS flags, void *, CK_NOTIFY,
 				CK_SESSION_HANDLE *session) -> CK_RV {
+		if (flags & CKF_RW_SESSION)
+			calls.readWrite++;
+		else
+			calls.readOnly++;
+		if (!(flags & CKF_SERIAL_SESSION))
+			return CKR_ARGUMENTS_BAD;
+		if (calls.scenario == OpenError) {
+			// A failed open does not return a usable handle.
+			*session = 99;
+			return CKR_SESSION_READ_WRITE_SO_EXISTS;
+		}
 		*session = slot;
 		calls.sessions++;
 		return CKR_OK;
@@ -91,10 +110,16 @@ static void installMock(CK_FUNCTION_LIST *f)
 		return CKR_OK;
 	};
 	f->C_SeedRandom = [](CK_SESSION_HANDLE, CK_BYTE_PTR, CK_ULONG) -> CK_RV {
+		calls.random++;
 		return CKR_RANDOM_SEED_NOT_SUPPORTED;
 	};
 	f->C_GenerateRandom = [](CK_SESSION_HANDLE, CK_BYTE_PTR, CK_ULONG) -> CK_RV {
+		calls.random++;
 		return CKR_RANDOM_NO_RNG;
+	};
+	f->C_DestroyObject = [](CK_SESSION_HANDLE, CK_OBJECT_HANDLE) -> CK_RV {
+		calls.destroy++;
+		return CKR_FUNCTION_FAILED;
 	};
 	f->C_GetSessionInfo = [](CK_SESSION_HANDLE, CK_SESSION_INFO *info) -> CK_RV {
 		calls.loginChecks++;
@@ -128,8 +153,9 @@ static void installMock(CK_FUNCTION_LIST *f)
 				return CKR_DEVICE_ERROR;
 		}
 		calls.active = true;
-		calls.matches = 0;
-		for (const auto &obj : calls.objects) {
+		calls.matches.clear();
+		for (int index = 0; index < calls.objects.size(); ++index) {
+			const auto &obj = calls.objects.at(index);
 			if (obj.slot != session || obj.id != id)
 				continue;
 			bool match = true;
@@ -140,7 +166,7 @@ static void installMock(CK_FUNCTION_LIST *f)
 					match &= obj.token == *static_cast<CK_BBOOL *>(attrs[i].pValue);
 			}
 			if (match)
-				calls.matches++;
+				calls.matches.append(index + 1);
 		}
 		return CKR_OK;
 	};
@@ -151,14 +177,37 @@ static void installMock(CK_FUNCTION_LIST *f)
 		if (calls.checkId && calls.scenario == FindError)
 			return CKR_DEVICE_ERROR;
 		*count = 0;
-		while (calls.matches && *count < max)
-			objects[(*count)++] = calls.matches--;
+		while (!calls.matches.isEmpty() && *count < max)
+			objects[(*count)++] = calls.matches.takeFirst();
 		return CKR_OK;
 	};
 	f->C_FindObjectsFinal = [](CK_SESSION_HANDLE) -> CK_RV {
 		calls.active = false;
 		return calls.checkId && calls.scenario == FinalError ?
 			CKR_DEVICE_ERROR : CKR_OK;
+	};
+	f->C_GetAttributeValue = [](CK_SESSION_HANDLE session, CK_OBJECT_HANDLE handle,
+				CK_ATTRIBUTE_PTR attr, CK_ULONG count) -> CK_RV {
+		if (!handle || handle > CK_ULONG(calls.objects.size()))
+			return CKR_OBJECT_HANDLE_INVALID;
+		const auto &obj = calls.objects.at(handle - 1);
+		if (obj.slot != session)
+			return CKR_OBJECT_HANDLE_INVALID;
+		if (count != 1 || calls.scenario == AttributeError)
+			return CKR_ATTRIBUTE_TYPE_INVALID;
+		auto read = [attr](auto value) -> CK_RV {
+			if (attr->pValue && attr->ulValueLen < sizeof(value))
+				return CKR_BUFFER_TOO_SMALL;
+			if (attr->pValue)
+				std::memcpy(attr->pValue, &value, sizeof(value));
+			attr->ulValueLen = calls.scenario == BadLength ? 0 : sizeof(value);
+			return CKR_OK;
+		};
+		if (attr->type == CKA_TOKEN)
+			return read(CK_BBOOL(obj.token));
+		if (attr->type == CKA_KEY_TYPE && obj.type != CKO_CERTIFICATE)
+			return read(obj.keyType);
+		return CKR_ATTRIBUTE_TYPE_INVALID;
 	};
 	f->C_CreateObject = [](CK_SESSION_HANDLE, CK_ATTRIBUTE_PTR attrs,
 				CK_ULONG count, CK_OBJECT_HANDLE_PTR handle) -> CK_RV {
@@ -598,6 +647,86 @@ private slots:
 		} catch (const errorEx &) { }
 		QCOMPARE(calls.searches, 1);
 		QVERIFY2(!calls.active, "C_FindObjectsFinal or session cleanup is required after a search error");
+	}
+
+	void observeDestination_data()
+	{
+		QTest::addColumn<Scenario>("scenario");
+		QTest::newRow("other-id-and-slot") << Empty;
+		QTest::newRow("keys-and-certificates") << MixedObjects;
+		QTest::newRow("duplicate-keys") << DuplicateKeys;
+		QTest::newRow("attribute-error") << AttributeError;
+		QTest::newRow("malformed-attribute-length") << BadLength;
+		QTest::newRow("read-only-open-error") << OpenError;
+		QTest::newRow("wrong-token") << WrongToken;
+		QTest::newRow("changed-during-search") << ChangedDuringSearch;
+		QTest::newRow("init-error") << InitError;
+		QTest::newRow("find-error") << FindError;
+		QTest::newRow("final-error") << FinalError;
+	}
+
+	void observeDestination()
+	{
+		QFETCH(Scenario, scenario);
+		pkcs11_lib module(MOCK_PKCS11);
+		QVERIFY(module.isLoaded());
+		installMock(module.ptr());
+		calls = {};
+		const slotid slot(&module, 1);
+		const auto expected = pkcs11().tokenInfo(slot);
+		const auto id = QByteArray::fromHex("0005");
+		calls.scenario = scenario;
+		calls.objects = {{CKO_PUBLIC_KEY, QByteArray(1, 5)}, {CKO_PRIVATE_KEY, id, 2}};
+		if (scenario != Empty) {
+			calls.objects.append(MockObject{CKO_PUBLIC_KEY, id, 1, true, CKK_EC});
+			calls.objects.append(MockObject{CKO_PRIVATE_KEY, id});
+			calls.objects.append(MockObject{CKO_CERTIFICATE, id});
+			calls.objects.append(MockObject{CKO_CERTIFICATE, id, 1, false});
+		}
+		if (scenario == DuplicateKeys)
+			calls.objects.append(MockObject{CKO_PUBLIC_KEY, id});
+
+		const auto info = pkcs11::observeDestination(slot, expected, id);
+		QCOMPARE(calls.sessions, 0);
+		QVERIFY(!calls.active);
+		QCOMPARE(calls.readWrite, 0);
+		QCOMPARE(calls.random, 0);
+		QCOMPARE(calls.login, 0);
+		QCOMPARE(calls.generate, 0);
+		QCOMPARE(calls.create, 0);
+		QCOMPARE(calls.destroy, 0);
+		if (scenario != WrongToken)
+			QCOMPARE(calls.readOnly, 1);
+		if (scenario == WrongToken || scenario == OpenError)
+			QCOMPARE(calls.searches, 0);
+
+		if (scenario == Empty) {
+			QCOMPARE(info.publicKeys.count, 0);
+			QCOMPARE(info.privateKeys.count, 0);
+			QCOMPARE(info.certificates, 0);
+		} else if (scenario == MixedObjects || scenario == DuplicateKeys ||
+			   scenario == AttributeError || scenario == BadLength) {
+			const bool readable = scenario == MixedObjects || scenario == DuplicateKeys;
+			QCOMPARE(info.publicKeys.count, scenario == DuplicateKeys ? 2 : 1);
+			QCOMPARE(info.privateKeys.count, 1);
+			QCOMPARE(info.publicKeys.type, scenario == MixedObjects ?
+					CK_KEY_TYPE(CKK_EC) : CK_UNAVAILABLE_INFORMATION);
+			QCOMPARE(info.privateKeys.type, readable ?
+					CK_KEY_TYPE(CKK_RSA) : CK_UNAVAILABLE_INFORMATION);
+			QCOMPARE(info.certificates, 2);
+			QCOMPARE(info.storedCertificates, int(readable));
+			QCOMPARE(info.sessionCertificates, int(readable));
+		} else {
+			QCOMPARE(info.publicKeys.count, -1);
+			QCOMPARE(info.privateKeys.count, -1);
+			QCOMPARE(info.certificates, -1);
+			// A temporary failure must not poison the next observation.
+			calls.scenario = Empty;
+			const auto retry = pkcs11::observeDestination(slot, expected, id);
+			QCOMPARE(retry.publicKeys.count, 1);
+			QCOMPARE(retry.certificates, 2);
+			QCOMPARE(calls.sessions, 0);
+		}
 	}
 };
 

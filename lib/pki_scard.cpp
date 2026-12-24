@@ -408,11 +408,7 @@ struct pki_scard::KeyDestination {
 	{
 		if (!fixed)
 			return;
-		const tkInfo current = p11.tokenInfo();
-		if (current.manufacturerID() != token.manufacturerID() ||
-		    current.model() != token.model() ||
-		    current.serial() != token.serial() ||
-		    current.label() != token.label())
+		if (!token.sameToken(p11.tokenInfo()))
 			throw errorEx(pki_scard::tr("The selected token has changed."));
 		p11.checkFixedKeyId(id, description);
 	}

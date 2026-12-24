@@ -84,6 +84,12 @@ public:
 		return ASCIIQSTRING(token_info.serialNumber, 16);
 	}
 	QString displayName() const;
+	bool sameToken(const tkInfo &other) const
+	{
+		return manufacturerID() == other.manufacturerID() &&
+			model() == other.model() && serial() == other.serial() &&
+			label() == other.label();
+	}
 	bool protAuthPath() const
 	{
 		return !!(token_info.flags & CKF_PROTECTED_AUTHENTICATION_PATH);
@@ -203,6 +209,19 @@ class pkcs11
 			unsigned char *pin, unsigned long pinLen);
 		CK_OBJECT_HANDLE createObject(pk11_attlist &attrs);
 		pk11_attr_data findUniqueID(unsigned long oclass) const;
+		// Counts describe visible objects only. A negative count is unknown.
+		struct DestinationInfo {
+			struct Keys {
+				int count = -1;
+				CK_KEY_TYPE type = CK_UNAVAILABLE_INFORMATION;
+			};
+			Keys publicKeys, privateKeys;
+			int certificates = -1;
+			int storedCertificates = 0;
+			int sessionCertificates = 0;
+		};
+		static DestinationInfo observeDestination(const slotid &slot,
+				const tkInfo &expected, const QByteArray &id);
 		void checkFixedKeyId(const pk11_attr_data &id,
 				const QString &destination = {}) const;
 		pk11_attr_data generateKey(QString name,

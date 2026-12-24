@@ -75,15 +75,17 @@ void pkcs11::closeSession(const slotid &slot)
 void pkcs11::startSession(const slotid &slot, bool rw)
 {
 	CK_RV rv;
+	CK_SESSION_HANDLE handle = CK_INVALID_HANDLE;
 	unsigned long flags = CKF_SERIAL_SESSION | (rw ? CKF_RW_SESSION : 0);
 
 	closeSession(slot);
 
 	CALL_P11_C(slot.lib, C_OpenSession,
-			slot.id, flags, NULL, NULL, &session);
+			slot.id, flags, NULL, NULL, &handle);
 	if (rv != CKR_OK)
 		pk11error(slot, "C_OpenSession", rv);
 	p11slot = slot;
+	session = handle;
 }
 
 void pkcs11::getRandom()
@@ -504,6 +506,60 @@ pk11_attr_data pkcs11::findUniqueID(unsigned long oclass) const
 			break;
 	}
 	return id;
+}
+
+pkcs11::DestinationInfo pkcs11::observeDestination(const slotid &slot,
+				const tkInfo &expected, const QByteArray &id)
+{
+	if (id.isEmpty() || !slot.lib || !slot.p11())
+		return {};
+
+	pkcs11 preview;
+	DestinationInfo result;
+	auto objects = [&](CK_OBJECT_CLASS type) {
+		pk11_attlist atts(pk11_attr_data(CKA_ID, id));
+		atts << pk11_attr_ulong(CKA_CLASS, type);
+		return preview.objectList(atts);
+	};
+	auto read = [&](CK_OBJECT_HANDLE object, CK_ATTRIBUTE_TYPE type, auto &value) {
+		if (!slot.p11()->C_GetAttributeValue)
+			return false;
+		CK_ATTRIBUTE attr{type, &value, sizeof(value)};
+		CK_RV rv;
+		CALL_P11_C(slot.lib, C_GetAttributeValue, preview.session, object, &attr, 1);
+		return rv == CKR_OK && attr.ulValueLen == sizeof(value);
+	};
+	auto keys = [&](CK_OBJECT_CLASS type, DestinationInfo::Keys &info) {
+		const auto matches = objects(type);
+		info.count = matches.size();
+		CK_KEY_TYPE keyType = CK_UNAVAILABLE_INFORMATION;
+		if (info.count == 1 && read(matches.first(), CKA_KEY_TYPE, keyType))
+			info.type = keyType;
+	};
+	try {
+		preview.startSession(slot, false);
+		if (!expected.sameToken(preview.tokenInfo()))
+			return {};
+		keys(CKO_PUBLIC_KEY, result.publicKeys);
+		keys(CKO_PRIVATE_KEY, result.privateKeys);
+		const auto certs = objects(CKO_CERTIFICATE);
+		result.certificates = certs.size();
+		for (auto cert : certs) {
+			CK_BBOOL stored = 0xff;
+			if (!read(cert, CKA_TOKEN, stored))
+				continue;
+			if (stored == CK_TRUE)
+				++result.storedCertificates;
+			else if (stored == CK_FALSE)
+				++result.sessionCertificates;
+		}
+		if (!expected.sameToken(preview.tokenInfo()))
+			return {};
+	} catch (const errorEx &) {
+		// Incomplete searches cannot establish absence. Discard this session.
+		return {};
+	}
+	return result;
 }
 
 void pkcs11::checkFixedKeyId(const pk11_attr_data &id, const QString &destination) const
