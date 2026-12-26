@@ -29,6 +29,9 @@ class PwDialogCore
 	static Passwd cmdline_passwd;
 	static enum open_result execute(pass_info *p, Passwd *passwd,
 			bool write = false, bool abort = false);
+	// Always ask the caller for input, leaving any database password alone.
+	static enum open_result prompt(pass_info *p, Passwd *passwd,
+			bool write = false, bool abort = false);
 	static int pwCallback(char *buf, int size, int rwflag, void *userdata);
 	static void setGui(PwDialogUI_i *p);
 };

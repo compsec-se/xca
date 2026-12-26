@@ -25,6 +25,12 @@ enum open_result PwDialogCore::execute(pass_info *p, Passwd *passwd,
 		cmdline_passwd.cleanse();
 		return pw_ok;
 	}
+	return prompt(p, passwd, write, abort);
+}
+
+enum open_result PwDialogCore::prompt(pass_info *p, Passwd *passwd,
+					bool write, bool abort)
+{
 	if (pwdialog)
 		return pwdialog->execute(p, passwd, write, abort);
 #if !defined(Q_OS_WIN32)
