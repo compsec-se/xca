@@ -671,6 +671,9 @@ void pki_x509::sign(pki_key *signkey, const digest &digest)
 	if (!signkey) {
 		my_error(tr("There is no key for signing !"));
 	}
+	EVP_PKEY *publicKey = signkey->getPubKey();
+	if (!publicKey)
+		throw errorEx(tr("Invalid public key"));
 	if (!signkey->supportsSigning())
 		throw errorEx(tr("The key '%1' is a key encapsulation key (ML-KEM) "
 			"and cannot be used for signing.").arg(signkey->getIntName()));
@@ -683,6 +686,12 @@ void pki_x509::sign(pki_key *signkey, const digest &digest)
 		throw errorEx(tr("Failed to sign the certificate"));
 	}
 	pki_openssl_error();
+	// A provider can report success even when it signed with a different key.
+	if (X509_verify(cert, publicKey) != 1) {
+		const QString message = tr("Failed to verify the certificate signature");
+		openssl_error_msg(message);
+		throw errorEx(message);
+	}
 }
 
 void pki_x509::writeDefault(const QString &dirname) const
