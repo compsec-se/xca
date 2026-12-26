@@ -242,6 +242,9 @@ void pki_crl::sign(pki_key *key, const digest &digest)
 {
 	if (!key || key->isPubKey())
 		throw errorEx(tr("No private key available for CRL signing"));
+	EVP_PKEY *publicKey = key->getPubKey();
+	if (!publicKey)
+		throw errorEx(tr("Invalid public key"));
 	if (!key->supportsSigning())
 		throw errorEx(tr("The key '%1' is a key encapsulation key (ML-KEM) "
 			"and cannot be used for signing.").arg(key->getIntName()));
@@ -256,6 +259,12 @@ void pki_crl::sign(pki_key *key, const digest &digest)
 		throw errorEx(tr("Failed to sign the revocation list"));
 	}
 	pki_openssl_error();
+	// Verify against the selected issuer key before updating CRL state.
+	if (X509_CRL_verify(crl, publicKey) != 1) {
+		const QString message = tr("Failed to verify the revocation list signature");
+		openssl_error_msg(message);
+		throw errorEx(message);
+	}
 }
 
 void pki_crl::writeDefault(const QString &dirname) const
