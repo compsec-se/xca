@@ -37,6 +37,7 @@ class test_main: public QObject
 	void importExplicitEC();
 	void exportFormat();
 	void revoke();
+	void crlSigning();
 	void testValidity();
 	void mlkemSigning();
 	void pqcClipboardPem();

@@ -1,4 +1,5 @@
 
+list(APPEND srcs crlSigning.cpp)
 list(APPEND srcs PwDialogMock.h importPEM.cpp main.cpp main.h
 	newKey.cpp pem.cpp export.cpp renewal.cpp validity.cpp mlkem.cpp
 	compare.cpp)
