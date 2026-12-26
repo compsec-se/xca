@@ -204,6 +204,8 @@ class pkcs11
 		void mechanismInfo(const slotid &slot, CK_MECHANISM_TYPE m,
 			CK_MECHANISM_INFO *info);
 		void startSession(const slotid &slot, bool rw = false);
+		static bool isYubiHsm(const QString &manufacturer, const QString &model);
+		void startYubiHsmSession(const QString &serial);
 
 		/* Session based functions */
 		void loadAttribute(pk11_attribute &attribute,
