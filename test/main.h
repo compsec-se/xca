@@ -49,6 +49,7 @@ class test_main: public QObject
 	void pqcOutputFormats();
 	void pqcSeedFormatSelection();
 	void compareKeys();
+	void csrSigning();
 
   public:
 	template <class T> static T *findWindow(const QString &name)
