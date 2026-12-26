@@ -137,7 +137,8 @@ static QByteArray attribute2bytearray(pkcs11 &p11, CK_OBJECT_HANDLE object, unsi
 	return bn.getData();
 }
 
-EVP_PKEY *pki_scard::load_pubkey(pkcs11 &p11, CK_OBJECT_HANDLE object) const
+EVP_PKEY *pki_scard::load_pubkey(pkcs11 &p11, CK_OBJECT_HANDLE object,
+				std::optional<CK_KEY_TYPE> expectedType) const
 {
 	unsigned long keytype;
 	int ossl_keytype = NID_undef;
@@ -148,6 +149,10 @@ EVP_PKEY *pki_scard::load_pubkey(pkcs11 &p11, CK_OBJECT_HANDLE object) const
 	if (type.getAttribute()->ulValueLen != sizeof(CK_KEY_TYPE))
 		throw errorEx(tr("Invalid token key type attribute."));
 	keytype = type.getValue();
+	// Check the type before choosing which attributes to read. In particular,
+	// CKA_VALUE on a private DSA object is not a public parameter.
+	if (expectedType && keytype != *expectedType)
+		throw errorEx(tr("The token key type does not match the stored key."));
 
 	QMap<const char *, BIGNUM*> params;
 	QSharedPointer<OSSL_PARAM_BLD> bld(OSSL_PARAM_BLD_new(),
@@ -155,11 +160,16 @@ EVP_PKEY *pki_scard::load_pubkey(pkcs11 &p11, CK_OBJECT_HANDLE object) const
 	Q_CHECK_PTR(bld.get());
 
 	switch (keytype) {
-	case CKK_RSA:
-		params[OSSL_PKEY_PARAM_RSA_E] = attribute2bignum(p11, object, CKA_PUBLIC_EXPONENT);
-		params[OSSL_PKEY_PARAM_RSA_N] = attribute2bignum(p11, object, CKA_MODULUS);
+	case CKK_RSA: {
+		// Read both attributes before allocating either BIGNUM.
+		pk11_attr_data exponent(CKA_PUBLIC_EXPONENT), modulus(CKA_MODULUS);
+		p11.loadAttribute(exponent, object);
+		p11.loadAttribute(modulus, object);
+		params[OSSL_PKEY_PARAM_RSA_E] = exponent.getBignum();
+		params[OSSL_PKEY_PARAM_RSA_N] = modulus.getBignum();
 		ossl_keytype = EVP_PKEY_RSA;
 		break;
+	}
 	case CKK_DSA:
 		params[OSSL_PKEY_PARAM_FFC_P] = attribute2bignum(p11, object, CKA_PRIME);
 		params[OSSL_PKEY_PARAM_FFC_Q] = attribute2bignum(p11, object, CKA_SUBPRIME);
@@ -174,8 +184,10 @@ EVP_PKEY *pki_scard::load_pubkey(pkcs11 &p11, CK_OBJECT_HANDLE object) const
 		ba = attribute2bytearray(p11, object, CKA_EC_PARAMS);
 		EC_GROUP *group = (EC_GROUP *)
 			d2i_bytearray(D2I_VOID(d2i_ECPKParameters), ba);
-		if (!group)
+		if (!group || (expectedType && !ba.isEmpty())) {
+			EC_GROUP_free(group);
 			throw errorEx(tr("Invalid token EC parameters."));
+		}
 		int nid = EC_GROUP_get_curve_name(group);
 		EC_GROUP_free(group);
 		if (nid == NID_undef)
@@ -187,8 +199,10 @@ EVP_PKEY *pki_scard::load_pubkey(pkcs11 &p11, CK_OBJECT_HANDLE object) const
 		ba = pt.getData();
 		ASN1_OCTET_STRING *os = (ASN1_OCTET_STRING *)
 			d2i_bytearray(D2I_VOID(d2i_ASN1_OCTET_STRING), ba);
-		if (!os)
+		if (!os || (expectedType && !ba.isEmpty())) {
+			ASN1_OCTET_STRING_free(os);
 			throw errorEx(tr("Invalid token EC point."));
+		}
 		pki_openssl_error();
 
 		OSSL_PARAM_BLD_push_utf8_string(bld.get(),
@@ -846,43 +860,72 @@ QString pki_scard::getTypeString(void) const
 	return tr("Token %1").arg(pki_key::getTypeString());
 }
 
-void pki_scard::verifyHsmPublicKey(pkcs11 &p11, const pk11_attr_data &id) const
+CK_OBJECT_HANDLE pki_scard::findHsmKey(pkcs11 &p11, const pk11_attr_data &id,
+				CK_OBJECT_CLASS cls, CK_KEY_TYPE type) const
 {
-	pk11_attlist attrs(pk11_attr_ulong(CKA_CLASS, CKO_PUBLIC_KEY));
+	// YubiHSM exposes public parameters on both views of the key, but
+	// does not support using those parameters as search filters.
+	const bool priv = cls == CKO_PRIVATE_KEY;
+	pk11_attlist attrs(pk11_attr_ulong(CKA_CLASS, cls));
+	if (priv)
+		attrs << pk11_attr_ulong(CKA_KEY_TYPE, type);
 	attrs << id;
 	const auto objects = p11.objectList(attrs);
 	if (objects.isEmpty())
-		throw errorEx(tr("The public key was not found on the YubiHSM."));
+		throw errorEx(priv ? tr("The private key was not found on the YubiHSM.")
+				   : tr("The public key was not found on the YubiHSM."));
 	if (objects.size() != 1)
-		throw errorEx(tr("More than one YubiHSM public key has the requested ID."));
+		throw errorEx(priv ? tr("More than one YubiHSM private key has the requested ID.")
+				   : tr("More than one YubiHSM public key has the requested ID."));
 
-	// The module can match metadata before selecting the public view.
-	// Verify the actual object, including leading zero bytes in its ID.
+	// Metadata matching can precede view selection. Verify the actual
+	// object, including leading and embedded zero bytes in its ID.
 	const CK_OBJECT_HANDLE object = objects.first();
-	pk11_attr_ulong cls(CKA_CLASS);
-	p11.loadAttribute(cls, object);
-	if (cls.getAttribute()->ulValueLen != sizeof(CK_OBJECT_CLASS) ||
-		cls.getValue() != CKO_PUBLIC_KEY ||
+	if (object == CK_INVALID_HANDLE)
+		throw errorEx(tr("The YubiHSM returned an invalid object handle."));
+	pk11_attr_ulong actualClass(CKA_CLASS);
+	p11.loadAttribute(actualClass, object);
+	if (actualClass.getAttribute()->ulValueLen != sizeof(CK_OBJECT_CLASS) ||
+		actualClass.getValue() != cls ||
 		attribute2bytearray(p11, object, CKA_ID) != id.getData())
-		throw errorEx(tr("The YubiHSM returned an unexpected public key object."));
+		throw errorEx(tr("The YubiHSM returned an unexpected key object."));
 
-	QSharedPointer<EVP_PKEY> actual(load_pubkey(p11, object), EVP_PKEY_free);
+	QSharedPointer<EVP_PKEY> actual(load_pubkey(p11, object, type), EVP_PKEY_free);
 	if (!actual || EVP_PKEY_eq(key, actual.data()) != 1)
-		throw errorEx(tr("The YubiHSM public key does not match the stored key."));
+		throw errorEx(tr("The YubiHSM key does not match the stored public key."));
+	return object;
 }
 
 EVP_PKEY *pki_scard::decryptKey() const
 {
 	auto p11 = std::make_unique<pkcs11>();
+	CK_OBJECT_HANDLE privateKey;
 	if (pkcs11::isYubiHsm(card_manufacturer, card_model)) {
+		CK_KEY_TYPE type;
+		switch (EVP_PKEY_type(getKeyType())) {
+		case EVP_PKEY_RSA:
+			type = CKK_RSA;
+			break;
+#ifndef OPENSSL_NO_EC
+		case EVP_PKEY_EC:
+			type = CKK_EC;
+			break;
+#endif
+		default:
+			throw errorEx(tr("Unsupported YubiHSM signing key type."));
+		}
 		// QByteArray::fromHex also accepts odd lengths and ignores non-hex
-		// characters. Reject lossy decoding before opening a session.
+		// characters. YubiHSM metadata holds at most 256 bytes per ID.
+		constexpr int maxIdBytes = 256;
+		if (object_id.size() > 2 * maxIdBytes)
+			throw errorEx(tr("Invalid stored YubiHSM key ID."));
 		const auto id = getIdAttr();
 		const QByteArray raw = id.getData();
 		if (raw.isEmpty() || raw.toHex() != object_id.toLatin1().toLower())
 			throw errorEx(tr("Invalid stored YubiHSM key ID."));
 		p11->startYubiHsmSession(card_serial.trimmed());
-		verifyHsmPublicKey(*p11, id);
+		findHsmKey(*p11, id, CKO_PUBLIC_KEY, type);
+		privateKey = findHsmKey(*p11, id, CKO_PRIVATE_KEY, type);
 	} else {
 		slotid slot;
 		if (!prepare_card(&slot))
@@ -890,15 +933,16 @@ EVP_PKEY *pki_scard::decryptKey() const
 		p11->startSession(slot);
 		if (p11->tokenLogin(card_label, false).isNull())
 			throw errorEx(tr("Token PIN input cancelled"));
+
+		pk11_attlist atts = objectAttributes(true);
+		const auto priv_objects = p11->objectList(atts);
+		if (priv_objects.count() != 1)
+			throw errorEx(tr("Failed to find the key on the token"));
+		privateKey = priv_objects.first();
 	}
 
-	pk11_attlist atts = objectAttributes(true);
-	const auto priv_objects = p11->objectList(atts);
-	if (priv_objects.count() != 1)
-		throw errorEx(tr("Failed to find the key on the token"));
-
 	std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> pkey(
-		p11->getPrivateKey(key, priv_objects.first()), EVP_PKEY_free);
+		p11->getPrivateKey(key, privateKey), EVP_PKEY_free);
 	if (!pkey)
 		throw errorEx(tr("Failed to initialize the key on the token"));
 	// The key callbacks own the session after successful setup.
