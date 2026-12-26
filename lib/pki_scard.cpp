@@ -26,6 +26,7 @@
 #include <openssl/bn.h>
 #include <openssl/core_names.h>
 #include <openssl/param_build.h>
+#include <memory>
 
 void pki_scard::init(void)
 {
@@ -142,6 +143,8 @@ EVP_PKEY *pki_scard::load_pubkey(pkcs11 &p11, CK_OBJECT_HANDLE object) const
 
 	pk11_attr_ulong type(CKA_KEY_TYPE);
 	p11.loadAttribute(type, object);
+	if (type.getAttribute()->ulValueLen != sizeof(CK_KEY_TYPE))
+		throw errorEx(tr("Invalid token key type attribute."));
 	keytype = type.getValue();
 
 	QMap<const char *, BIGNUM*> params;
@@ -169,8 +172,12 @@ EVP_PKEY *pki_scard::load_pubkey(pkcs11 &p11, CK_OBJECT_HANDLE object) const
 		ba = attribute2bytearray(p11, object, CKA_EC_PARAMS);
 		EC_GROUP *group = (EC_GROUP *)
 			d2i_bytearray(D2I_VOID(d2i_ECPKParameters), ba);
+		if (!group)
+			throw errorEx(tr("Invalid token EC parameters."));
 		int nid = EC_GROUP_get_curve_name(group);
 		EC_GROUP_free(group);
+		if (nid == NID_undef)
+			throw errorEx(tr("Unknown token EC curve."));
 		pki_openssl_error();
 
 		pk11_attr_data pt(CKA_EC_POINT);
@@ -178,6 +185,8 @@ EVP_PKEY *pki_scard::load_pubkey(pkcs11 &p11, CK_OBJECT_HANDLE object) const
 		ba = pt.getData();
 		ASN1_OCTET_STRING *os = (ASN1_OCTET_STRING *)
 			d2i_bytearray(D2I_VOID(d2i_ASN1_OCTET_STRING), ba);
+		if (!os)
+			throw errorEx(tr("Invalid token EC point."));
 		pki_openssl_error();
 
 		OSSL_PARAM_BLD_push_utf8_string(bld.get(),
@@ -683,34 +692,65 @@ QString pki_scard::getTypeString(void) const
 	return tr("Token %1").arg(pki_key::getTypeString());
 }
 
+void pki_scard::verifyHsmPublicKey(pkcs11 &p11, const pk11_attr_data &id) const
+{
+	pk11_attlist attrs(pk11_attr_ulong(CKA_CLASS, CKO_PUBLIC_KEY));
+	attrs << id;
+	const auto objects = p11.objectList(attrs);
+	if (objects.isEmpty())
+		throw errorEx(tr("The public key was not found on the YubiHSM."));
+	if (objects.size() != 1)
+		throw errorEx(tr("More than one YubiHSM public key has the requested ID."));
+
+	// The module can match metadata before selecting the public view.
+	// Verify the actual object, including leading zero bytes in its ID.
+	const CK_OBJECT_HANDLE object = objects.first();
+	pk11_attr_ulong cls(CKA_CLASS);
+	p11.loadAttribute(cls, object);
+	if (cls.getAttribute()->ulValueLen != sizeof(CK_OBJECT_CLASS) ||
+		cls.getValue() != CKO_PUBLIC_KEY ||
+		attribute2bytearray(p11, object, CKA_ID) != id.getData())
+		throw errorEx(tr("The YubiHSM returned an unexpected public key object."));
+
+	QSharedPointer<EVP_PKEY> actual(load_pubkey(p11, object), EVP_PKEY_free);
+	if (!actual || EVP_PKEY_eq(key, actual.data()) != 1)
+		throw errorEx(tr("The YubiHSM public key does not match the stored key."));
+}
+
 EVP_PKEY *pki_scard::decryptKey() const
 {
-	slotid slot_id;
-	QString key_id;
-
-	if (!prepare_card(&slot_id))
-		throw errorEx(tr("Failed to find the key on the token"));
-
-	pkcs11 *p11 = new pkcs11();
-	p11->startSession(slot_id);
-	if (p11->tokenLogin(card_label, false).isNull()) {
-		delete p11;
-		throw errorEx(tr("Invalid Pin for the token"));
+	auto p11 = std::make_unique<pkcs11>();
+	if (pkcs11::isYubiHsm(card_manufacturer, card_model)) {
+		// QByteArray::fromHex also accepts odd lengths and ignores non-hex
+		// characters. Reject lossy decoding before opening a session.
+		const auto id = getIdAttr();
+		const QByteArray raw = id.getData();
+		if (raw.isEmpty() || raw.toHex() != object_id.toLatin1().toLower())
+			throw errorEx(tr("Invalid stored YubiHSM key ID."));
+		p11->startYubiHsmSession(card_serial.trimmed());
+		verifyHsmPublicKey(*p11, id);
+	} else {
+		slotid slot;
+		if (!prepare_card(&slot))
+			throw errorEx(tr("Failed to find the key on the token"));
+		p11->startSession(slot);
+		if (p11->tokenLogin(card_label, false).isNull())
+			throw errorEx(tr("Invalid Pin for the token"));
 	}
+
 	pk11_attlist atts = objectAttributes(true);
-	QList<CK_OBJECT_HANDLE> priv_objects = p11->objectList(atts);
-	if (priv_objects.count() != 1) {
-		delete p11;
+	const auto priv_objects = p11->objectList(atts);
+	if (priv_objects.count() != 1)
 		throw errorEx(tr("Failed to find the key on the token"));
-	}
-	EVP_PKEY *pkey = p11->getPrivateKey(key, priv_objects[0]);
 
-	if (!pkey) {
-		delete p11;
+	std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> pkey(
+		p11->getPrivateKey(key, priv_objects.first()), EVP_PKEY_free);
+	if (!pkey)
 		throw errorEx(tr("Failed to initialize the key on the token"));
-	}
+	// The key callbacks own the session after successful setup.
+	p11.release();
 	pki_openssl_error();
-	return pkey;
+	return pkey.release();
 }
 
 void pki_scard::changePin()

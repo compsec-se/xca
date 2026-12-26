@@ -34,6 +34,7 @@ class pki_scard: public pki_key
 		QString object_id{};
 		QList<CK_MECHANISM_TYPE> mech_list{};
 		void init(void);
+		void verifyHsmPublicKey(pkcs11 &p11, const pk11_attr_data &id) const;
 
 	public:
 		pki_scard(const QString &name);

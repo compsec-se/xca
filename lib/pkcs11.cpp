@@ -87,6 +87,104 @@ void pkcs11::startSession(const slotid &slot, bool rw)
 	session = handle;
 }
 
+static const char yubicoManufacturer[] = "Yubico (www.yubico.com)";
+
+bool pkcs11::isYubiHsm(const QString &manufacturer, const QString &model)
+{
+	return manufacturer.trimmed() == yubicoManufacturer && model.trimmed() == "YubiHSM";
+}
+
+static bool isYubiHsmModule(pkcs11_lib *lib)
+{
+	if (!lib || !lib->isLoaded() || !lib->ptr()->C_GetInfo)
+		return false;
+
+	CK_INFO info{};
+	CK_RV rv;
+	CALL_P11_C(lib, C_GetInfo, &info);
+	return rv == CKR_OK &&
+		UTF8QSTRING(info.manufacturerID, sizeof(info.manufacturerID)) == yubicoManufacturer &&
+		UTF8QSTRING(info.libraryDescription, sizeof(info.libraryDescription)) ==
+			"YubiHSM PKCS#11 Library";
+}
+
+// A YubiHSM can hide even public objects until the user logs in. Route the
+// prompt by module, model and serial before looking for the stored key.
+void pkcs11::startYubiHsmSession(const QString &serial)
+{
+	if (serial.isEmpty())
+		throw errorEx(QObject::tr("The stored YubiHSM serial number is missing."));
+
+	auto matches = [&serial](const tkInfo &info) {
+		return isYubiHsm(info.manufacturerID(), info.model()) && info.serial() == serial;
+	};
+	slotid selected(nullptr, 0);
+	for (int i = 0; i < libraries.rowCount(); ++i) {
+		auto *lib = libraries.libByModelIndex(libraries.index(i, 0));
+		if (!isYubiHsmModule(lib))
+			continue;
+		for (CK_SLOT_ID id : lib->getSlotList()) {
+			const slotid candidate(lib, id);
+			tkInfo info;
+			CK_RV rv = tokenInfo(candidate, &info);
+			if (rv == CKR_TOKEN_NOT_PRESENT)
+				continue;
+			if (rv != CKR_OK)
+				pk11error(candidate, "C_GetTokenInfo", rv);
+			if (!matches(info))
+				continue;
+			if (selected.lib)
+				throw errorEx(QObject::tr("More than one slot matches YubiHSM #%1.").arg(serial));
+			selected = candidate;
+		}
+	}
+	if (!selected.lib)
+		throw errorEx(QObject::tr("YubiHSM #%1 was not found.").arg(serial));
+
+	startSession(selected, false);
+	auto checkSession = [&]() {
+		CK_SESSION_INFO info{};
+		CK_RV rv;
+		CALL_P11_C(p11slot.lib, C_GetSessionInfo, session, &info);
+		if (rv != CKR_OK)
+			pk11error("C_GetSessionInfo", rv);
+		const auto token = tokenInfo();
+		if (info.slotID != selected.id || !isYubiHsmModule(selected.lib) ||
+			!matches(token))
+			throw errorEx(QObject::tr("The selected YubiHSM has changed."));
+		if (info.state == CKS_RO_PUBLIC_SESSION && token.protAuthPath())
+			throw errorEx(QObject::tr("This YubiHSM requires a protected authentication path."));
+		return info.state;
+	};
+
+	// Login is shared by sessions on a slot. Never log out another caller.
+	const CK_STATE state = checkSession();
+	if (state == CKS_RO_USER_FUNCTIONS)
+		return;
+	if (state != CKS_RO_PUBLIC_SESSION)
+		throw errorEx(QObject::tr("Unexpected YubiHSM session state."));
+
+	Passwd pin;
+	pass_info prompt(XCA_TITLE, QObject::tr(
+		"Enter the credentials for YubiHSM #%1.\n"
+		"For password login, type the four hexadecimal digits of the authentication key ID "
+		"immediately followed by the password.\n"
+		"Leave hexadecimal conversion unchecked.").arg(serial));
+	prompt.setPin();
+	if (PwDialogCore::prompt(&prompt, &pin) != pw_ok)
+		throw errorEx(QObject::tr("YubiHSM login cancelled."));
+
+	// The user may have changed devices while the dialog was open.
+	if (checkSession() != CKS_RO_PUBLIC_SESSION)
+		throw errorEx(QObject::tr("The YubiHSM session changed during login."));
+	CK_RV rv;
+	CALL_P11_C(p11slot.lib, C_Login, session, CKU_USER, pin.constUchar(), pin.size());
+	if (rv != CKR_OK)
+		pk11error("C_Login", rv);
+	if (checkSession() != CKS_RO_USER_FUNCTIONS)
+		throw errorEx(QObject::tr("The YubiHSM session is not authenticated."));
+}
+
 void pkcs11::getRandom()
 {
 	CK_BYTE buf[64];
