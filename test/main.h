@@ -48,6 +48,7 @@ class test_main: public QObject
 	void pqcClipboardPem();
 	void pqcOutputFormats();
 	void pqcSeedFormatSelection();
+	void certificateSigning();
 	void compareKeys();
 	void csrSigning();
 

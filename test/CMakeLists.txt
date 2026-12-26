@@ -2,6 +2,7 @@
 list(APPEND srcs PwDialogMock.h importPEM.cpp main.cpp main.h
 	newKey.cpp pem.cpp export.cpp renewal.cpp validity.cpp mlkem.cpp
 	compare.cpp)
+list(APPEND srcs certificateSigning.cpp)
 
 list(APPEND srcs csrSigning.cpp)
 list(TRANSFORM srcs PREPEND ${PROJECT_SOURCE_DIR}/test/)
