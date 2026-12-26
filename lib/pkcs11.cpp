@@ -74,15 +74,17 @@ void pkcs11::closeSession(const slotid &slot)
 void pkcs11::startSession(const slotid &slot, bool rw)
 {
 	CK_RV rv;
+	CK_SESSION_HANDLE handle = CK_INVALID_HANDLE;
 	unsigned long flags = CKF_SERIAL_SESSION | (rw ? CKF_RW_SESSION : 0);
 
 	closeSession(slot);
 
 	CALL_P11_C(slot.lib, C_OpenSession,
-			slot.id, flags, NULL, NULL, &session);
+			slot.id, flags, NULL, NULL, &handle);
 	if (rv != CKR_OK)
 		pk11error(slot, "C_OpenSession", rv);
 	p11slot = slot;
+	session = handle;
 }
 
 void pkcs11::getRandom()
@@ -596,12 +598,16 @@ QList<CK_OBJECT_HANDLE> pkcs11::objectList(pk11_attlist &atts) const
 		CALL_P11_C(p11slot.lib, C_FindObjects, session,
 				objects, 256, &len);
 		if (rv != CKR_OK)
-			pk11error("C_FindObjects", rv);
+			break;
 		for (i=0; i<len; i++)
 			list += objects[i];
 	} while (len);
 
+	// Always end an initialized search, preserving the original failure.
+	const CK_RV findResult = rv;
 	CALL_P11_C(p11slot.lib, C_FindObjectsFinal, session);
+	if (findResult != CKR_OK)
+		pk11error("C_FindObjects", findResult);
 	if (rv != CKR_OK)
 		pk11error("C_FindObjectsFinal", rv);
 
