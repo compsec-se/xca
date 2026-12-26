@@ -153,11 +153,16 @@ EVP_PKEY *pki_scard::load_pubkey(pkcs11 &p11, CK_OBJECT_HANDLE object) const
 	Q_CHECK_PTR(bld.get());
 
 	switch (keytype) {
-	case CKK_RSA:
-		params[OSSL_PKEY_PARAM_RSA_E] = attribute2bignum(p11, object, CKA_PUBLIC_EXPONENT);
-		params[OSSL_PKEY_PARAM_RSA_N] = attribute2bignum(p11, object, CKA_MODULUS);
+	case CKK_RSA: {
+		// Read both attributes before allocating either BIGNUM.
+		pk11_attr_data exponent(CKA_PUBLIC_EXPONENT), modulus(CKA_MODULUS);
+		p11.loadAttribute(exponent, object);
+		p11.loadAttribute(modulus, object);
+		params[OSSL_PKEY_PARAM_RSA_E] = exponent.getBignum();
+		params[OSSL_PKEY_PARAM_RSA_N] = modulus.getBignum();
 		ossl_keytype = EVP_PKEY_RSA;
 		break;
+	}
 	case CKK_DSA:
 		params[OSSL_PKEY_PARAM_FFC_P] = attribute2bignum(p11, object, CKA_PRIME);
 		params[OSSL_PKEY_PARAM_FFC_Q] = attribute2bignum(p11, object, CKA_SUBPRIME);
