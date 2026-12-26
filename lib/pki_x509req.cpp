@@ -6,6 +6,7 @@
  */
 
 
+#include <memory>
 #include <typeinfo>
 
 #include "pki_x509.h"
@@ -102,8 +103,6 @@ void pki_x509req::createReq(pki_key *key, const x509name &dn,
 	QList<int> bad_nids; bad_nids << NID_authority_key_identifier <<
 		NID_issuer_alt_name << NID_undef;
 
-	EVP_PKEY *privkey = NULL;
-
 	if (!key) {
 		my_error(tr("There is no key for signing !"));
 		return;
@@ -136,10 +135,16 @@ void pki_x509req::createReq(pki_key *key, const x509name &dn,
 	}
 	pki_openssl_error();
 
-	privkey = key->decryptKey();
-	X509_REQ_sign(request, privkey, key->signingDigest(digest.MD()));
+	std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> privkey(
+		key->decryptKey(), EVP_PKEY_free);
 	pki_openssl_error();
-	EVP_PKEY_free(privkey);
+	// Releasing a token key can clear the OpenSSL error queue.
+	if (!privkey || X509_REQ_sign(request, privkey.get(),
+				key->signingDigest(digest.MD())) <= 0) {
+		pki_openssl_error();
+		throw errorEx(tr("Failed to sign the certificate request"));
+	}
+	pki_openssl_error();
 }
 
 QString pki_x509req::getMsg(msg_type msg, int n) const
