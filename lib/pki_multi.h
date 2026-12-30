@@ -17,10 +17,12 @@ class pki_multi: public pki_base
 		Q_OBJECT
 	protected:
 		QList<pki_base*> multi{};
+		bool incomplete{};
 	public:
 		pki_multi(const QString &name = "");
 		~pki_multi();
 		QStringList failed_files;
+		bool isIncomplete() const { return incomplete; }
 		void fromPEMbyteArray(const QByteArray &, const QString &);
 		void fload(const QString &fname);
 		void probeAnything(const QString &fname);

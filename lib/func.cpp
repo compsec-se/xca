@@ -89,7 +89,7 @@ Passwd readPass()
 		else
 			pw += p;
 	}
-	fputc('\n', stdout);
+	fputc('\n', stderr);
 #if !defined(Q_OS_WIN32)
 	if (tcsetattr(0, TCSAFLUSH, &back))
 		throw errorEx(strerror(errno));

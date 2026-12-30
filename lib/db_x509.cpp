@@ -18,6 +18,7 @@
 #include "pass_info.h"
 #include "database_model.h"
 #include "entropy.h"
+#include "func.h"
 
 #include "XcaWarningCore.h"
 #include "PwDialogCore.h"
@@ -159,6 +160,160 @@ static bool recursiveSigning(pki_x509 *cert, pki_x509 *client)
 		}
 	}
 	return false;
+}
+
+namespace {
+// Linking a new CA can move existing certificates and CRLs. Keep those
+// changes out of the model until the corresponding SQL writes are durable.
+struct CertificateLinks
+{
+	QList<pki_x509 *> children;
+	QList<pki_crl *> crls;
+	x509revList revocations;
+
+	void collect(pki_x509 *cert, pki_x509 *issuer, pki_base *root);
+	bool save(const QVariant &id);
+	void publish(db_x509 *model, pki_x509 *cert) const;
+};
+
+void CertificateLinks::collect(pki_x509 *cert, pki_x509 *issuer, pki_base *root)
+{
+	const unsigned namehash = cert->getSubject().hashNum();
+	auto addChild = [&](pki_x509 *child) {
+		if (!child || child == cert || !child->verify_only(cert))
+			return;
+		for (auto *parent = issuer; parent; parent = parent->getSigner()) {
+			if (parent == cert || parent == parent->getSigner())
+				break;
+			if (parent == child)
+				return;
+		}
+		if (!children.contains(child))
+			children << child;
+	};
+
+	// Prefer a newer CA with the same name and key. The new certificate
+	// may already have a database ID but is not yet available in Store.
+	XSqlQuery query;
+	SQL_PREPARE(query, "SELECT x509super.item FROM x509super "
+		"JOIN certs ON certs.item = x509super.item "
+		"WHERE certs.ca=1 AND x509super.subj_hash=? "
+		"AND x509super.key_hash=? AND certs.item<>?");
+	query.bindValue(0, namehash);
+	query.bindValue(1, cert->pubHash());
+	query.bindValue(2, cert->getSqlItemId());
+	if (!query.exec())
+		throw errorEx(query.lastError());
+	QList<pki_x509 *> candidates;
+	while (query.next()) {
+		auto *other = Store.findPki<pki_x509>(query.value(0).toULongLong());
+		if (!other)
+			throw errorEx(QObject::tr("Certificate issuer link is missing"));
+		candidates << other;
+	}
+	if (query.lastError().isValid())
+		throw errorEx(query.lastError());
+	query.finish();
+	for (auto *other : candidates) {
+		if (!other->compareNameAndKey(cert) ||
+				cert->getNotAfter() < other->getNotAfter())
+			continue;
+		for (auto *child : other->getChildItems())
+			addChild(dynamic_cast<pki_x509 *>(child));
+		XSqlQuery revoked;
+		SQL_PREPARE(revoked, "SELECT serial, date, invaldate, crlNo, reasonBit "
+				"FROM revocations WHERE caId=?");
+		revoked.bindValue(0, other->getSqlItemId());
+		if (!revoked.exec())
+			throw errorEx(revoked.lastError());
+		x509revList inherited;
+		while (revoked.next())
+			inherited << x509rev(revoked.record());
+		if (revoked.lastError().isValid())
+			throw errorEx(revoked.lastError());
+		revocations.merge(inherited);
+	}
+	for (auto *item : root->getChildItems()) {
+		auto *child = dynamic_cast<pki_x509 *>(item);
+		if (child && !child->getSigner())
+			addChild(child);
+	}
+	for (auto *child : children)
+		revocations.merge(x509revList(child->getRevocation()));
+
+	SQL_PREPARE(query, "SELECT item FROM crls WHERE iss_hash=?");
+	query.bindValue(0, namehash);
+	if (!query.exec())
+		throw errorEx(query.lastError());
+	while (query.next()) {
+		auto *crl = Store.findPki<pki_crl>(query.value(0).toULongLong());
+		if (!crl)
+			throw errorEx(QObject::tr("Certificate revocation list link is missing"));
+		auto *current = crl->getIssuer();
+		if (current && current->getNotAfter() > cert->getNotAfter())
+			continue;
+		if (crl->verify_only(cert))
+			crls << crl;
+	}
+	if (query.lastError().isValid())
+		throw errorEx(query.lastError());
+	query.finish();
+}
+
+bool CertificateLinks::save(const QVariant &id)
+{
+	XSqlQuery q;
+	auto updated = [&](const char *table, const QVariant &item) {
+		XSqlQuery check;
+		SQL_PREPARE(check, QString("SELECT issuer FROM %1 WHERE item=?").arg(table));
+		check.bindValue(0, item);
+		return check.exec() && check.first() &&
+			check.value(0).toULongLong() == id.toULongLong();
+	};
+	SQL_PREPARE(q, "UPDATE certs SET issuer=? WHERE item=?");
+	q.bindValue(0, id);
+	for (auto *child : children) {
+		q.bindValue(1, child->getSqlItemId());
+		if (!q.exec())
+			return false;
+		q.finish();
+		if (!updated("certs", child->getSqlItemId()))
+			return false;
+		AffectedItems(child->getSqlItemId());
+	}
+	q.finish();
+	if (!revocations.isEmpty() && !revocations.sqlUpdate(id))
+		return false;
+
+	SQL_PREPARE(q, "UPDATE crls SET issuer=? WHERE item=?");
+	q.bindValue(0, id);
+	for (auto *crl : crls) {
+		q.bindValue(1, crl->getSqlItemId());
+		if (!q.exec())
+			return false;
+		q.finish();
+		if (!updated("crls", crl->getSqlItemId()))
+			return false;
+		AffectedItems(crl->getSqlItemId());
+	}
+	return true;
+}
+
+void CertificateLinks::publish(db_x509 *model, pki_x509 *cert) const
+{
+	cert->setParent(nullptr);
+	model->insertChild(cert, cert->getSigner());
+	for (auto *child : children) {
+		x509rev rev;
+		rev.setSerial(child->getSerial());
+		const int index = revocations.indexOf(rev);
+		child->setRevoked(index == -1 ? x509rev() : revocations.at(index));
+		child->setSigner(cert);
+		model->insertChild(child, cert);
+	}
+	for (auto *crl : crls)
+		crl->setIssuer(cert);
+}
 }
 
 void db_x509::inToCont(pki_base *pki)
@@ -341,33 +496,146 @@ pki_base *db_x509::insert(pki_base *item)
 	return insertPKI(cert);
 }
 
-void db_x509::markRequestSigned(pki_x509req *req, pki_x509 *cert)
+pki_x509 *db_x509::saveIssued(std::unique_ptr<pki_x509> cert,
+		pki_x509req *req, pki_x509 *signer)
 {
-	if (!req || !cert)
-		return;
-	pki_x509 *issuer = cert->getSigner();
+	if (!cert || !signer)
+		return nullptr;
 
-	Transaction;
-	if (!TransBegin())
-		return;
+	// This method must own the outermost commit. A nested transaction can
+	// finish successfully while its caller later rolls the same writes back.
+	QSqlDatabase db = QSqlDatabase::database();
+	if (DbTransaction::active() ||
+			!db.driver()->hasFeature(QSqlDriver::Transactions)) {
+		XCA_ERROR(tr("Certificate issuance requires an independent database transaction"));
+		return nullptr;
+	}
+	if (getByReference(cert.get())) {
+		XCA_INFO(tr("The certificate already exists in the database"));
+		return nullptr;
+	}
 
-	XSqlQuery q;
-	req->setDone();
-	SQL_PREPARE(q, "UPDATE requests SET signed=? WHERE item=?");
-	q.bindValue(0, 1);
-	q.bindValue(1, req->getSqlItemId());
-	AffectedItems(req->getSqlItemId());
-	q.exec();
+	const quint64 stamp = DbTransaction::DatabaseStamp;
+	CertificateLinks links;
+	QString note;
+	try {
+		{
+			Transaction;
+			TransThrow();
 
-	a1time a;
-	req->selfComment(tr("Signed on %1 by '%2'").arg(a.toPretty())
-		.arg(issuer ? issuer->getIntName() : tr("Unknown")));
-	SQL_PREPARE(q, "UPDATE items SET comment=? WHERE id=?");
-	q.bindValue(0, req->getComment());
-	q.bindValue(1, req->getSqlItemId());
-	q.exec();
+			// A self-signed certificate receives its own SQL ID during insert.
+			if (signer != cert.get())
+				cert->setSigner(signer);
+			QSqlError error = cert->insertSql();
+			if (error.isValid())
+				throw errorEx(error);
+			// Some drivers can report a successful statement that inserted
+			// no row. Verify the complete certificate graph before the CSR.
+			XSqlQuery stored;
+			SQL_PREPARE(stored, "SELECT certs.cert FROM items "
+					"JOIN x509super ON x509super.item=items.id "
+					"JOIN certs ON certs.item=items.id "
+					"WHERE items.id=? AND items.del=0");
+			stored.bindValue(0, cert->getSqlItemId());
+			if (!stored.exec() || !stored.first() ||
+					stored.value(0).toByteArray() != cert->i2d_b64())
+				throw errorEx(tr("Failed to store the issued certificate"));
+			if (stored.next() || stored.lastError().isValid())
+				throw errorEx(tr("Duplicate certificate database rows"));
+			stored.finish();
+			if (cert->isCA()) {
+				SQL_PREPARE(stored, "SELECT item FROM authority WHERE item=?");
+				stored.bindValue(0, cert->getSqlItemId());
+				if (!stored.exec() || !stored.first() ||
+						stored.next() || stored.lastError().isValid())
+					throw errorEx(tr("Failed to store certificate authority data"));
+				stored.finish();
+			}
 
-	TransCommit();
+			if (cert->isCA())
+				links.collect(cert.get(), signer, treeItem);
+			if (!links.save(cert->getSqlItemId()))
+				throw errorEx(tr("Failed to store certificate issuer links"));
+
+			if (req) {
+				const QVariant id = req->getSqlItemId();
+				XSqlQuery q;
+				SQL_PREPARE(q, "SELECT requests.signed, items.comment FROM requests "
+						"JOIN items ON items.id=requests.item WHERE requests.item=?");
+				q.bindValue(0, id);
+				if (!q.exec() || !q.first())
+					throw errorEx(tr("Certificate request is missing from the database"));
+				const QString currentComment = q.value(1).toString();
+				q.finish();
+
+				SQL_PREPARE(q, "UPDATE requests SET signed=1 WHERE item=?");
+				q.bindValue(0, id);
+				if (!q.exec())
+					throw errorEx(q.lastError());
+				q.finish();
+
+				SQL_PREPARE(q, "SELECT signed FROM requests WHERE item=?");
+				q.bindValue(0, id);
+				if (!q.exec() || !q.first() || !q.value(0).toBool())
+					throw errorEx(tr("Failed to mark the certificate request as signed"));
+				q.finish();
+
+				a1time now;
+				note = appendXcaComment(currentComment,
+					tr("Signed on %1 by '%2'").arg(now.toPretty())
+						.arg(signer->getIntName()));
+				SQL_PREPARE(q, "UPDATE items SET comment=? WHERE id=?");
+				q.bindValue(0, note);
+				q.bindValue(1, id);
+				if (!q.exec())
+					throw errorEx(q.lastError());
+				q.finish();
+
+				SQL_PREPARE(q, "SELECT comment FROM items WHERE id=?");
+				q.bindValue(0, id);
+				if (!q.exec() || !q.first() || q.value(0).toString() != note)
+					throw errorEx(tr("Failed to store certificate request history"));
+				q.finish();
+				AffectedItems(id);
+			}
+
+			if (!TransCommit()) {
+				// SQLite leaves a failed deferred-constraint COMMIT open.
+				// Other drivers can also leave the result uncertain.
+				const bool rolledBack = db.rollback();
+				DbTransaction::DatabaseStamp = stamp;
+				throw errorEx(rolledBack ?
+					tr("Failed to commit certificate and request") :
+					tr("Certificate commit status is uncertain; reopen the database before retrying"));
+			}
+		}
+
+		auto *saved = cert.get();
+		if (req) {
+			req->setDone();
+			req->setComment(note);
+			req->resetX509count();
+		}
+		Store.add(saved->getSqlItemId(), saved);
+		cert.release();
+		links.publish(this, saved);
+		if (req) {
+			if (auto *requests = Database.model<db_x509req>()) {
+				emit requests->columnsContentChanged();
+				emit requests->pkiChanged(req);
+			}
+		}
+		restart_timer();
+		emit columnsContentChanged();
+		return saved;
+	}
+	catch (errorEx &error) {
+		DbTransaction::DatabaseStamp = stamp;
+		if (req)
+			req->resetX509count();
+		XCA_ERROR(error);
+		return nullptr;
+	}
 }
 
 void db_x509::newItem()
@@ -427,9 +695,9 @@ pki_x509 *db_x509::newCert(NewX509 *dlg)
 	pki_key *signkey = NULL, *clientkey = NULL, *tempkey = NULL;
 	a1int serial;
 	QString intname;
+	bool handedOff = false;
 
     try {
-	Transaction;
 	// Step 1 - Subject and key
 	if (!dlg->fromReqCB->isChecked()) {
 		clientkey = dlg->getSelectedKey();
@@ -448,8 +716,6 @@ pki_x509 *db_x509::newCert(NewX509 *dlg)
 		}
 		intname = req->getIntName();
 	}
-	TransThrow();
-
 	if (clientkey == NULL)
 		throw errorEx(tr("Invalid public key"));
 	// initially create cert
@@ -461,10 +727,8 @@ pki_x509 *db_x509::newCert(NewX509 *dlg)
 	// Step 2 - select Signing
 	if (dlg->foreignSignRB->isChecked()) {
 		signcert = dlg->getSelectedSigner();
-		if (!signcert) {
-			delete cert;
-			return NULL;
-		}
+		if (!signcert)
+			throw errorEx(tr("Invalid signing certificate"));
 		serial = getUniqueSerial(signcert);
 		signkey = signcert->getRefKey();
 	} else {
@@ -474,8 +738,6 @@ pki_x509 *db_x509::newCert(NewX509 *dlg)
 	}
 
 	dlg->initCtx(cert, signcert, NULL);
-	/* Do not delete "cert" here: the catch handler below owns the
-	 * cleanup. Deleting it twice corrupted the heap. */
 	if (! signkey || signkey->isPubKey()) {
 		throw errorEx(tr("The key you selected for signing is not a private one."));
 	}
@@ -514,8 +776,8 @@ pki_x509 *db_x509::newCert(NewX509 *dlg)
 	// set the comment field
 	cert->setComment(dlg->comment->toPlainText());
 	cert->pkiSource = dlg->getPkiSource();
-	cert = dynamic_cast<pki_x509*>(insert(cert));
-	createSuccess(cert);
+	handedOff = true;
+	cert = saveIssued(std::unique_ptr<pki_x509>(cert), req, signcert);
 	if (cert && clientkey->isToken()) {
 		pki_scard *card = (pki_scard*)clientkey;
 		if (XCA_YESNO(tr("Store the certificate to the key on the token '%1 (#%2)' ?").
@@ -529,30 +791,32 @@ pki_x509 *db_x509::newCert(NewX509 *dlg)
 		}
 	}
 	delete tempkey;
-	markRequestSigned(req, cert);
-	TransCommit();
+	tempkey = NULL;
     }
 
     catch (errorEx &err) {
 		XCA_ERROR(err);
-		delete cert;
+		if (!handedOff)
+			delete cert;
 		if (tempkey != NULL)
 			delete(tempkey);
 		cert = NULL;
     }
+	if (cert)
+		createSuccess(cert);
     return cert;
 }
 
-pki_x509 *db_x509::newCert(const signjob &task, const QString &name)
+pki_x509 *db_x509::newCert(const signjob &task, const QString &name, bool notify)
 {
 	pki_x509 *cert = NULL;
 	pki_x509req *req = task.req;
 	pki_x509 *signer = task.signer;
 	pki_key *signkey = NULL;
 	a1int serial;
+	bool handedOff = false;
 
     try {
-	Transaction;
 	if (!req || !signer)
 		throw errorEx(tr("Invalid request or signer"));
 
@@ -592,17 +856,17 @@ pki_x509 *db_x509::newCert(const signjob &task, const QString &name)
 	cert->sign(signkey, task.hashAlgo);
 	cert->pkiSource = generated;
 
-	cert = dynamic_cast<pki_x509 *>(insert(cert));
-	createSuccess(cert);
-	if (cert)
-		markRequestSigned(req, cert);
-	TransCommit();
+	handedOff = true;
+	cert = saveIssued(std::unique_ptr<pki_x509>(cert), req, signer);
     }
     catch (errorEx &err) {
 	XCA_ERROR(err);
-	delete cert;
+	if (!handedOff)
+		delete cert;
 	cert = NULL;
     }
+    if (cert && notify)
+	createSuccess(cert);
     return cert;
 }
 

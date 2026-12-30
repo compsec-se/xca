@@ -19,6 +19,7 @@
 #include "settings.h"
 #include "pki_multi.h"
 #include "arguments.h"
+#include "PwDialogCore.h"
 #include "pki_export.h"
 #include "debug_info.h"
 #if defined(Q_OS_WIN32)
@@ -150,13 +151,14 @@ int main(int argc, char *argv[])
 	pki_multi *cmdline_items = nullptr;
 	Entropy entropy;
 	Settings.clear();
+	int ret = EXIT_SUCCESS;
 	try {
 		initOIDs();
 	} catch (errorEx &e) {
 		XCA_ERROR(e);
+		if (console_only)
+			ret = EXIT_FAILURE;
 	}
-
-	int ret = EXIT_SUCCESS;
 
 	for (int i=0; i < argc; i++)
 		qDebug() << "wargv" << argc << i << argv[i];
@@ -179,21 +181,35 @@ int main(int argc, char *argv[])
 				else
 					r = mainwin->setup_open_database();
 
+				PwDialogCore::cmdline_passwd.cleanse();
 				qDebug() << "PWret" << r << pw_cancel << pw_ok;
 				if (r != pw_exit) {
 					mainwin->show();
 					gui->exec();
 				}
 			}
-		} else {
+		} else if (ret == EXIT_SUCCESS) {
 			ret = read_cmdline(argc, argv, console_only, &cmdline_items);
-			delete cmdline_items;
 		}
 	} catch (errorEx &ex) {
-		XCA_ERROR(ex);
+		if (console_only)
+			ret = EXIT_FAILURE;
+		if (console_only && ex.isEmpty())
+			XCA_ERROR(QObject::tr("Operation cancelled"));
+		else
+			XCA_ERROR(ex);
 	} catch (enum open_result r) {
-		qDebug() << "DB open failed: " << r;
+		if (console_only) {
+			ret = EXIT_FAILURE;
+			XCA_ERROR(r == open_abort ? QObject::tr("Failed to open the database") :
+				QObject::tr("Password or PIN input cancelled or unavailable"));
+		} else {
+			qDebug() << "DB open failed: " << r;
+		}
 	}
+	if (console_only)
+		delete cmdline_items;
+	PwDialogCore::cmdline_passwd.cleanse();
 	Database.close();
 
 	delete mainwin;

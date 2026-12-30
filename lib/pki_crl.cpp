@@ -11,6 +11,7 @@
 #include "exception.h"
 #include "database_model.h"
 #include <QDir>
+#include <memory>
 
 pki_crl::pki_crl(const QString &name)
 	:pki_x509name(name)
@@ -239,19 +240,31 @@ bool pki_crl::visible() const
 
 void pki_crl::sign(pki_key *key, const digest &digest)
 {
-	EVP_PKEY *pkey;
 	if (!key || key->isPubKey())
-		return;
-	if (!key->supportsSigning()) {
-		my_error(tr("The key '%1' is a key encapsulation key (ML-KEM) "
+		throw errorEx(tr("No private key available for CRL signing"));
+	EVP_PKEY *publicKey = key->getPubKey();
+	if (!publicKey)
+		throw errorEx(tr("Invalid public key"));
+	if (!key->supportsSigning())
+		throw errorEx(tr("The key '%1' is a key encapsulation key (ML-KEM) "
 			"and cannot be used for signing.").arg(key->getIntName()));
-		return;
-	}
 	X509_CRL_sort(crl);
-	pkey = key->decryptKey();
-	X509_CRL_sign(crl, pkey, key->signingDigest(digest.MD()));
-	EVP_PKEY_free(pkey);
+	std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> pkey(
+		key->decryptKey(), EVP_PKEY_free);
 	pki_openssl_error();
+	if (!pkey)
+		throw errorEx(tr("No private key available for CRL signing"));
+	if (X509_CRL_sign(crl, pkey.get(), key->signingDigest(digest.MD())) <= 0) {
+		pki_openssl_error();
+		throw errorEx(tr("Failed to sign the revocation list"));
+	}
+	pki_openssl_error();
+	// Verify against the selected issuer key before updating CRL state.
+	if (X509_CRL_verify(crl, publicKey) != 1) {
+		const QString message = tr("Failed to verify the revocation list signature");
+		openssl_error_msg(message);
+		throw errorEx(message);
+	}
 }
 
 void pki_crl::writeDefault(const QString &dirname) const
@@ -315,7 +328,7 @@ x509name pki_crl::getSubject() const
 	return x509name(X509_CRL_get_issuer(crl));
 }
 
-bool pki_crl::verify(pki_x509 *issuer)
+bool pki_crl::verify_only(pki_x509 *issuer) const
 {
 	if (!issuer)
 		return false;
@@ -326,11 +339,14 @@ bool pki_crl::verify(pki_x509 *issuer)
 		return false;
 	int ret = X509_CRL_verify(crl, key->getPubKey());
 	pki_ign_openssl_error();
-	if (ret != 1) {
-		delete key;
-		return false;
-	}
 	delete key;
+	return ret == 1;
+}
+
+bool pki_crl::verify(pki_x509 *issuer)
+{
+	if (!verify_only(issuer))
+		return false;
 	pki_x509 *curr = getIssuer();
 	if (curr && curr->getNotAfter() > issuer->getNotAfter())
 		return true;

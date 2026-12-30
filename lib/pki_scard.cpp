@@ -17,15 +17,18 @@
 #include "XcaProgress.h"
 
 #include "XcaWarningCore.h"
+#include "ui_SelectToken.h"
 
 #include <QThread>
-#include <QInputDialog>
+#include <QFileInfo>
+#include <QPushButton>
 #include <QSharedPointer>
 
 #include <openssl/ec.h>
 #include <openssl/bn.h>
 #include <openssl/core_names.h>
 #include <openssl/param_build.h>
+#include <memory>
 
 void pki_scard::init(void)
 {
@@ -134,7 +137,8 @@ static QByteArray attribute2bytearray(pkcs11 &p11, CK_OBJECT_HANDLE object, unsi
 	return bn.getData();
 }
 
-EVP_PKEY *pki_scard::load_pubkey(pkcs11 &p11, CK_OBJECT_HANDLE object) const
+EVP_PKEY *pki_scard::load_pubkey(pkcs11 &p11, CK_OBJECT_HANDLE object,
+				std::optional<CK_KEY_TYPE> expectedType) const
 {
 	unsigned long keytype;
 	int ossl_keytype = NID_undef;
@@ -142,7 +146,13 @@ EVP_PKEY *pki_scard::load_pubkey(pkcs11 &p11, CK_OBJECT_HANDLE object) const
 
 	pk11_attr_ulong type(CKA_KEY_TYPE);
 	p11.loadAttribute(type, object);
+	if (type.getAttribute()->ulValueLen != sizeof(CK_KEY_TYPE))
+		throw errorEx(tr("Invalid token key type attribute."));
 	keytype = type.getValue();
+	// Check the type before choosing which attributes to read. In particular,
+	// CKA_VALUE on a private DSA object is not a public parameter.
+	if (expectedType && keytype != *expectedType)
+		throw errorEx(tr("The token key type does not match the stored key."));
 
 	QMap<const char *, BIGNUM*> params;
 	QSharedPointer<OSSL_PARAM_BLD> bld(OSSL_PARAM_BLD_new(),
@@ -150,11 +160,16 @@ EVP_PKEY *pki_scard::load_pubkey(pkcs11 &p11, CK_OBJECT_HANDLE object) const
 	Q_CHECK_PTR(bld.get());
 
 	switch (keytype) {
-	case CKK_RSA:
-		params[OSSL_PKEY_PARAM_RSA_E] = attribute2bignum(p11, object, CKA_PUBLIC_EXPONENT);
-		params[OSSL_PKEY_PARAM_RSA_N] = attribute2bignum(p11, object, CKA_MODULUS);
+	case CKK_RSA: {
+		// Read both attributes before allocating either BIGNUM.
+		pk11_attr_data exponent(CKA_PUBLIC_EXPONENT), modulus(CKA_MODULUS);
+		p11.loadAttribute(exponent, object);
+		p11.loadAttribute(modulus, object);
+		params[OSSL_PKEY_PARAM_RSA_E] = exponent.getBignum();
+		params[OSSL_PKEY_PARAM_RSA_N] = modulus.getBignum();
 		ossl_keytype = EVP_PKEY_RSA;
 		break;
+	}
 	case CKK_DSA:
 		params[OSSL_PKEY_PARAM_FFC_P] = attribute2bignum(p11, object, CKA_PRIME);
 		params[OSSL_PKEY_PARAM_FFC_Q] = attribute2bignum(p11, object, CKA_SUBPRIME);
@@ -169,8 +184,14 @@ EVP_PKEY *pki_scard::load_pubkey(pkcs11 &p11, CK_OBJECT_HANDLE object) const
 		ba = attribute2bytearray(p11, object, CKA_EC_PARAMS);
 		EC_GROUP *group = (EC_GROUP *)
 			d2i_bytearray(D2I_VOID(d2i_ECPKParameters), ba);
+		if (!group || (expectedType && !ba.isEmpty())) {
+			EC_GROUP_free(group);
+			throw errorEx(tr("Invalid token EC parameters."));
+		}
 		int nid = EC_GROUP_get_curve_name(group);
 		EC_GROUP_free(group);
+		if (nid == NID_undef)
+			throw errorEx(tr("Unknown token EC curve."));
 		pki_openssl_error();
 
 		pk11_attr_data pt(CKA_EC_POINT);
@@ -178,6 +199,10 @@ EVP_PKEY *pki_scard::load_pubkey(pkcs11 &p11, CK_OBJECT_HANDLE object) const
 		ba = pt.getData();
 		ASN1_OCTET_STRING *os = (ASN1_OCTET_STRING *)
 			d2i_bytearray(D2I_VOID(d2i_ASN1_OCTET_STRING), ba);
+		if (!os || (expectedType && !ba.isEmpty())) {
+			ASN1_OCTET_STRING_free(os);
+			throw errorEx(tr("Invalid token EC point."));
+		}
 		pki_openssl_error();
 
 		OSSL_PARAM_BLD_push_utf8_string(bld.get(),
@@ -348,26 +373,39 @@ pk11_attlist pki_scard::objectAttributes(bool priv) const
 	return attrs;
 }
 
-void pki_scard::deleteFromToken(const slotid &slot)
+bool pki_scard::deleteFromToken(const slotid &slot)
 {
 	pkcs11 p11;
 	p11.startSession(slot, true);
 
-	tkInfo ti = p11.tokenInfo();
-	if (!XCA_YESNO(tr("Delete the private key '%1' from the token '%2 (#%3)' ?").
-			arg(getIntName()).arg(ti.label()).arg(ti.serial())))
-		return;
+	const tkInfo ti = p11.tokenInfo();
+	QString entry = getIntName().simplified();
+	if (entry.isEmpty())
+		entry = tr("Unnamed key");
+	const QByteArray id = getIdAttr().getData();
+	if (!id.isEmpty())
+		entry = tr("%1 (CKA_ID %2)").arg(entry,
+			QString::fromLatin1(id.toHex().toUpper()));
+
+	const QString question = tr(
+		"Delete all matching private and public keys from token '%1'?\n\n"
+		"Selected entry\n%2\n\n"
+		"You may permanently lose access to the private key and associated certificates.")
+		.arg(ti.displayName(), entry);
+	if (!XCA_CONFIRM_TOKEN_DELETION(question))
+		return false;
 
 	if (!p11.tokenLoginForModification())
-		return;
+		return false;
 
 	pk11_attlist atts = objectAttributes(true);
 	QList<CK_OBJECT_HANDLE> priv_objects = p11.objectList(atts);
 	atts = objectAttributes(false);
 	QList<CK_OBJECT_HANDLE> pub_objects = p11.objectList(atts);
 
-	p11.deleteObjects(priv_objects);
-	p11.deleteObjects(pub_objects);
+	int deleted = p11.deleteObjects(priv_objects);
+	deleted += p11.deleteObjects(pub_objects);
+	return deleted > 0;
 }
 
 int pki_scard::renameOnToken(const slotid &slot, const QString &name)
@@ -397,6 +435,34 @@ int pki_scard::renameOnToken(const slotid &slot, const QString &name)
 	return 1;
 }
 
+struct pki_scard::KeyDestination {
+	pk11_attr_data id;
+	tkInfo token;
+	bool fixed;
+	QString description;
+
+	void check(const pkcs11 &p11) const
+	{
+		if (!fixed)
+			return;
+		if (!token.sameToken(p11.tokenInfo()))
+			throw errorEx(pki_scard::tr("The selected token has changed."));
+		p11.checkFixedKeyId(id, description);
+	}
+
+	void authorize(pkcs11 &p11, const slotid &slot) const
+	{
+		// Fixed destinations are selected before opening the write session.
+		if (fixed)
+			p11.startSession(slot, true);
+		check(p11);
+		if (!p11.tokenLoginForModification())
+			throw errorEx();
+		// Login may reveal private objects hidden during selection.
+		check(p11);
+	}
+};
+
 void pki_scard::store_token(const slotid &slot, EVP_PKEY *pkey)
 {
 	QByteArray ba;
@@ -408,7 +474,11 @@ void pki_scard::store_token(const slotid &slot, EVP_PKEY *pkey)
 	priv_atts = objectAttributesNoId(pkey, true);
 
 	pkcs11 p11;
-	p11.startSession(slot, true);
+	const tkInfo ti = p11.tokenInfo(slot);
+	const bool fixed = !ti.fixed_ids().isEmpty();
+	p11.startSession(slot, !fixed);
+	if (!ti.sameToken(p11.tokenInfo()))
+		throw errorEx(tr("The selected token has changed."));
 
 	QList<CK_OBJECT_HANDLE> objs = p11.objectList(pub_atts);
 	if (objs.count() == 0)
@@ -418,7 +488,10 @@ void pki_scard::store_token(const slotid &slot, EVP_PKEY *pkey)
 		load_token(p11, objs[0]);
 		return;
 	}
-	pk11_attr_data new_id = select_id(p11);
+	if (fixed)
+		p11.closeSession(slot);
+	const auto destination = select_id(p11, slot, ti);
+	const auto &new_id = destination.id;
 
 	pub_atts << new_id <<
 		pk11_attr_bool(CKA_TOKEN, true) <<
@@ -472,9 +545,7 @@ void pki_scard::store_token(const slotid &slot, EVP_PKEY *pkey)
 
 	}
 
-	if (!p11.tokenLoginForModification())
-		throw errorEx(tr("PIN input aborted"));
-
+	destination.authorize(p11, slot);
 	try {
 		p11.createObject(pub_atts);
 	} catch (errorEx &e) {
@@ -589,7 +660,7 @@ bool pki_scard::prepare_card(slotid *slot) const
 		} catch (...) {
 			qDebug() << "find_key_on_card exception";
 		}
-	} while (XCA_OKCANCEL(msg));
+	} while (XCA_RETRY_TOKEN_LOOKUP(msg));
 	return false;
 }
 
@@ -610,52 +681,158 @@ public:
 	{
 		try {
 			id = p11->generateKey(name, task.ktype.mech, task.size,
-						task.ec_nid, id);
+						task.ec_nid, id, task.policy);
 		} catch (errorEx &e) {
 			err = e;
 		}
 	}
 };
 
-pk11_attr_data pki_scard::select_id(const pkcs11 &p11) const
+static QString visibleKeyType(CK_KEY_TYPE type)
 {
-	tkInfo ti = p11.tokenInfo();
-	pk11_attr_data new_id(CKA_ID);
-
-	QList<QStringList> fixed_ids = ti.fixed_ids();
-	if (fixed_ids.size() > 0) {
-		QMap<QString, unsigned long> map;
-		QStringList items;
-		for (QStringList item : fixed_ids) {
-			items << item[0];
-			map[item[0]] = item[1].toULong();
-		}
-		QString idname = QInputDialog::getItem(nullptr, XCA_TITLE,
-			tr("Select Slot of %1").arg(ti.model()),
-			items, 0, false);
-		if (map.contains(idname))
-			new_id.setULong(map[idname]);
-	} else {
-		new_id = p11.findUniqueID(CKO_PUBLIC_KEY);
+	switch (type) {
+	case CKK_RSA: return "RSA";
+	case CKK_EC: return "EC";
+	case CKK_DSA: return "DSA";
+	case CKK_EC_EDWARDS: return "Edwards";
+	case CK_UNAVAILABLE_INFORMATION: return pki_scard::tr("unknown type");
+	default: return QString("CKA_KEY_TYPE 0x%1").arg(type, 0, 16);
 	}
-	return new_id;
+}
+
+static QString keyVisibility(const pkcs11::DestinationInfo &info)
+{
+	const auto &pub = info.publicKeys;
+	const auto &priv = info.privateKeys;
+	if (pub.count < 0 || priv.count < 0)
+		return pki_scard::tr("Key status unknown");
+	QStringList lines;
+	if (pub.count == 1)
+		lines << pki_scard::tr("Visible public key (%1)").arg(visibleKeyType(pub.type));
+	else if (pub.count > 1)
+		lines << pki_scard::tr("%1 visible public keys").arg(pub.count);
+	if (priv.count == 1)
+		lines << pki_scard::tr("Visible private key (%1)").arg(visibleKeyType(priv.type));
+	else if (priv.count > 1)
+		lines << pki_scard::tr("%1 visible private keys").arg(priv.count);
+	return lines.isEmpty() ? pki_scard::tr("No visible keys") : lines.join('\n');
+}
+
+static QString certificateVisibility(const pkcs11::DestinationInfo &info)
+{
+	if (info.certificates < 0)
+		return pki_scard::tr("Certificate status unknown");
+	if (!info.certificates)
+		return pki_scard::tr("No visible certificates");
+	QStringList lines;
+	if (info.storedCertificates == 1)
+		lines << pki_scard::tr("Visible stored certificate");
+	else if (info.storedCertificates > 1)
+		lines << pki_scard::tr("%1 visible stored certificates").arg(info.storedCertificates);
+	if (info.sessionCertificates == 1)
+		lines << pki_scard::tr("Visible session certificate");
+	else if (info.sessionCertificates > 1)
+		lines << pki_scard::tr("%1 visible session certificates").arg(info.sessionCertificates);
+	const int unknown = info.certificates - info.storedCertificates - info.sessionCertificates;
+	if (unknown == 1)
+		lines << pki_scard::tr("Visible certificate with unknown storage");
+	else if (unknown > 1)
+		lines << pki_scard::tr("%1 visible certificates with unknown storage").arg(unknown);
+	return lines.join('\n');
+}
+
+pki_scard::KeyDestination pki_scard::select_id(const pkcs11 &p11,
+					const slotid &slot, const tkInfo &ti) const
+{
+	const auto ids = ti.fixed_ids();
+	if (ids.isEmpty())
+		return { p11.findUniqueID(CKO_PUBLIC_KEY), ti, false, {} };
+
+	QDialog dialog;
+	Ui::SelectToken ui;
+	ui.setupUi(&dialog);
+	dialog.setWindowTitle(XCA_TITLE);
+	ui.image->setPixmap(QPixmap(":scardImg"));
+	ui.TextLabel6->setText(tr("Key destination"));
+	ui.TextLabel1->setTextFormat(Qt::PlainText);
+	ui.TextLabel1->setText(ti.displayName());
+	ui.tokenBox->setAccessibleName(tr("Key slot"));
+	ui.tokenBox->addItem(tr("Select a key slot"));
+	for (const auto &item : ids)
+		ui.tokenBox->addItem(tr("%1 (CKA_ID %2)").arg(item.name,
+			QString::fromLatin1(item.id.toHex().toUpper())), item.id);
+	auto *context = new QLabel(&dialog);
+	context->setTextFormat(Qt::PlainText);
+	context->setAlignment(Qt::AlignCenter);
+	context->setText(tr("%1 (PKCS#11 slot %2)").arg(
+		QFileInfo(slot.lib->filename()).fileName(), QString::number(slot.id)));
+	ui.verticalLayout->insertWidget(ui.verticalLayout->indexOf(ui.tokenBox), context);
+	int row = ui.verticalLayout->indexOf(ui.tokenBox) + 1;
+	auto *key = new QLabel(&dialog);
+	auto *cert = new QLabel(&dialog);
+	key->setObjectName("keyStatus");
+	cert->setObjectName("certificateStatus");
+	for (auto *label : {key, cert}) {
+		label->setTextFormat(Qt::PlainText);
+		ui.verticalLayout->insertWidget(row++, label);
+	}
+	auto *hint = new QLabel(tr("Some objects may be hidden until login. "
+				"XCA checks again before writing."), &dialog);
+	hint->setWordWrap(true);
+	ui.verticalLayout->insertWidget(row, hint);
+
+	auto *refresh = ui.buttonBox->addButton(tr("Refresh"), QDialogButtonBox::ActionRole);
+	refresh->setObjectName("refreshDestination");
+	refresh->setAutoDefault(false);
+	auto *ok = ui.buttonBox->button(QDialogButtonBox::Ok);
+	auto update = [box = ui.tokenBox, &slot, &ti, key, cert, refresh, ok]() {
+		const QByteArray id = box->currentData().toByteArray();
+		ok->setEnabled(!id.isEmpty());
+		refresh->setEnabled(!id.isEmpty());
+		if (id.isEmpty()) {
+			key->clear();
+			cert->clear();
+			return;
+		}
+		const auto info = pkcs11::observeDestination(slot, ti, id);
+		key->setText(keyVisibility(info));
+		cert->setText(certificateVisibility(info));
+	};
+	connect(ui.tokenBox, QOverload<int>::of(&QComboBox::currentIndexChanged),
+			&dialog, update);
+	connect(refresh, &QPushButton::clicked, &dialog, update);
+	update();
+	if (dialog.exec() != QDialog::Accepted)
+		throw errorEx();
+	const QByteArray id = ui.tokenBox->currentData().toByteArray();
+	if (id.isEmpty())
+		throw errorEx();
+	return { pk11_attr_data(CKA_ID, id), ti, true, ui.tokenBox->currentText() };
 }
 
 void pki_scard::generate(const keyjob &task)
 {
 	pk11_attlist atts;
+	if (!task.policy.valid())
+		throw errorEx(tr("Invalid token key policy"));
 
 	pkcs11 p11;
-	p11.startSession(task.slot, true);
-	p11.getRandom();
-
-	pk11_attr_data new_id = select_id(p11);
-
-	if (!p11.tokenLoginForModification())
-		return;
+	const tkInfo ti = p11.tokenInfo(task.slot);
+	if (task.policy.explicitPolicy())
+		pkcs11::checkGenerationPolicy(task.slot, ti, task.policy);
+	if (ti.fixed_ids().isEmpty()) {
+		p11.startSession(task.slot, true);
+		if (!ti.sameToken(p11.tokenInfo()))
+			throw errorEx(tr("The selected token has changed."));
+		p11.getRandom();
+	}
+	const auto destination = select_id(p11, task.slot, ti);
+	destination.authorize(p11, task.slot);
+	if (destination.fixed)
+		p11.getRandom();
 
 	XcaProgress progress;
-	keygenThread kt(task, getIntName(), &p11, new_id);
+	keygenThread kt(task, getIntName(), &p11, destination.id);
 	kt.start();
 	while (!kt.wait(20)) {
 		progress.increment();
@@ -683,34 +860,95 @@ QString pki_scard::getTypeString(void) const
 	return tr("Token %1").arg(pki_key::getTypeString());
 }
 
+CK_OBJECT_HANDLE pki_scard::findHsmKey(pkcs11 &p11, const pk11_attr_data &id,
+				CK_OBJECT_CLASS cls, CK_KEY_TYPE type) const
+{
+	// YubiHSM exposes public parameters on both views of the key, but
+	// does not support using those parameters as search filters.
+	const bool priv = cls == CKO_PRIVATE_KEY;
+	pk11_attlist attrs(pk11_attr_ulong(CKA_CLASS, cls));
+	if (priv)
+		attrs << pk11_attr_ulong(CKA_KEY_TYPE, type);
+	attrs << id;
+	const auto objects = p11.objectList(attrs);
+	if (objects.isEmpty())
+		throw errorEx(priv ? tr("The private key was not found on the YubiHSM.")
+				   : tr("The public key was not found on the YubiHSM."));
+	if (objects.size() != 1)
+		throw errorEx(priv ? tr("More than one YubiHSM private key has the requested ID.")
+				   : tr("More than one YubiHSM public key has the requested ID."));
+
+	// Metadata matching can precede view selection. Verify the actual
+	// object, including leading and embedded zero bytes in its ID.
+	const CK_OBJECT_HANDLE object = objects.first();
+	if (object == CK_INVALID_HANDLE)
+		throw errorEx(tr("The YubiHSM returned an invalid object handle."));
+	pk11_attr_ulong actualClass(CKA_CLASS);
+	p11.loadAttribute(actualClass, object);
+	if (actualClass.getAttribute()->ulValueLen != sizeof(CK_OBJECT_CLASS) ||
+		actualClass.getValue() != cls ||
+		attribute2bytearray(p11, object, CKA_ID) != id.getData())
+		throw errorEx(tr("The YubiHSM returned an unexpected key object."));
+
+	QSharedPointer<EVP_PKEY> actual(load_pubkey(p11, object, type), EVP_PKEY_free);
+	if (!actual || EVP_PKEY_eq(key, actual.data()) != 1)
+		throw errorEx(tr("The YubiHSM key does not match the stored public key."));
+	return object;
+}
+
 EVP_PKEY *pki_scard::decryptKey() const
 {
-	slotid slot_id;
-	QString key_id;
+	auto p11 = std::make_unique<pkcs11>();
+	CK_OBJECT_HANDLE privateKey;
+	if (pkcs11::isYubiHsm(card_manufacturer, card_model)) {
+		CK_KEY_TYPE type;
+		switch (EVP_PKEY_type(getKeyType())) {
+		case EVP_PKEY_RSA:
+			type = CKK_RSA;
+			break;
+#ifndef OPENSSL_NO_EC
+		case EVP_PKEY_EC:
+			type = CKK_EC;
+			break;
+#endif
+		default:
+			throw errorEx(tr("Unsupported YubiHSM signing key type."));
+		}
+		// QByteArray::fromHex also accepts odd lengths and ignores non-hex
+		// characters. YubiHSM metadata holds at most 256 bytes per ID.
+		constexpr int maxIdBytes = 256;
+		if (object_id.size() > 2 * maxIdBytes)
+			throw errorEx(tr("Invalid stored YubiHSM key ID."));
+		const auto id = getIdAttr();
+		const QByteArray raw = id.getData();
+		if (raw.isEmpty() || raw.toHex() != object_id.toLatin1().toLower())
+			throw errorEx(tr("Invalid stored YubiHSM key ID."));
+		p11->startYubiHsmSession(card_serial.trimmed());
+		findHsmKey(*p11, id, CKO_PUBLIC_KEY, type);
+		privateKey = findHsmKey(*p11, id, CKO_PRIVATE_KEY, type);
+	} else {
+		slotid slot;
+		if (!prepare_card(&slot))
+			throw errorEx(tr("Failed to find the key on the token"));
+		p11->startSession(slot);
+		if (p11->tokenLogin(card_label, false).isNull())
+			throw errorEx(tr("Token PIN input cancelled"));
 
-	if (!prepare_card(&slot_id))
-		throw errorEx(tr("Failed to find the key on the token"));
-
-	pkcs11 *p11 = new pkcs11();
-	p11->startSession(slot_id);
-	if (p11->tokenLogin(card_label, false).isNull()) {
-		delete p11;
-		throw errorEx(tr("Invalid Pin for the token"));
+		pk11_attlist atts = objectAttributes(true);
+		const auto priv_objects = p11->objectList(atts);
+		if (priv_objects.count() != 1)
+			throw errorEx(tr("Failed to find the key on the token"));
+		privateKey = priv_objects.first();
 	}
-	pk11_attlist atts = objectAttributes(true);
-	QList<CK_OBJECT_HANDLE> priv_objects = p11->objectList(atts);
-	if (priv_objects.count() != 1) {
-		delete p11;
-		throw errorEx(tr("Failed to find the key on the token"));
-	}
-	EVP_PKEY *pkey = p11->getPrivateKey(key, priv_objects[0]);
 
-	if (!pkey) {
-		delete p11;
+	std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> pkey(
+		p11->getPrivateKey(key, privateKey), EVP_PKEY_free);
+	if (!pkey)
 		throw errorEx(tr("Failed to initialize the key on the token"));
-	}
+	// The key callbacks own the session after successful setup.
+	p11.release();
 	pki_openssl_error();
-	return pkey;
+	return pkey.release();
 }
 
 void pki_scard::changePin()

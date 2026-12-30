@@ -9,6 +9,7 @@
 #define __PKI_SCARD_H
 
 #include <QString>
+#include <optional>
 #include <openssl/pem.h>
 #include <openssl/evp.h>
 
@@ -25,6 +26,10 @@
 class pki_scard: public pki_key
 {
 		Q_OBJECT
+		struct KeyDestination;
+		KeyDestination select_id(const pkcs11 &p11, const slotid &slot,
+					const tkInfo &ti) const;
+
 	protected:
 		QString card_serial{};
 		QString card_manufacturer{};
@@ -34,6 +39,8 @@ class pki_scard: public pki_key
 		QString object_id{};
 		QList<CK_MECHANISM_TYPE> mech_list{};
 		void init(void);
+		CK_OBJECT_HANDLE findHsmKey(pkcs11 &p11, const pk11_attr_data &id,
+				CK_OBJECT_CLASS cls, CK_KEY_TYPE type) const;
 
 	public:
 		pki_scard(const QString &name);
@@ -79,15 +86,15 @@ class pki_scard: public pki_key
 		{
 			return mech_list;
 		}
-		pk11_attr_data select_id(const pkcs11 &p11) const;
 		pk11_attlist objectAttributes(bool priv) const;
 		pk11_attlist objectAttributesNoId(EVP_PKEY *pk, bool priv) const;
 		void setMech_list(QList<CK_MECHANISM_TYPE> ml) { mech_list = ml; };
 		QList<int> possibleHashNids();
-		EVP_PKEY *load_pubkey(pkcs11 &p11, CK_OBJECT_HANDLE object) const;
+		EVP_PKEY *load_pubkey(pkcs11 &p11, CK_OBJECT_HANDLE object,
+				std::optional<CK_KEY_TYPE> expectedType = std::nullopt) const;
 		void generate(const keyjob &task);
 		void deleteFromToken();
-		void deleteFromToken(const slotid &slot);
+		bool deleteFromToken(const slotid &slot) override;
 		void store_token(const slotid &slot, EVP_PKEY *pkey);
 		int renameOnToken(const slotid &slot, const QString &name);
 		QString getMsg(msg_type msg, int n = 1) const;

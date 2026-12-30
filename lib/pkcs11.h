@@ -15,6 +15,7 @@
 #include <QList>
 
 #include "pk11_attribute.h"
+#include "ykcs11_policy.h"
 #include "func.h"
 
 void waitcursor(int start, int line);
@@ -83,6 +84,13 @@ public:
 	{
 		return ASCIIQSTRING(token_info.serialNumber, 16);
 	}
+	QString displayName() const;
+	bool sameToken(const tkInfo &other) const
+	{
+		return manufacturerID() == other.manufacturerID() &&
+			model() == other.model() && serial() == other.serial() &&
+			label() == other.label();
+	}
 	bool protAuthPath() const
 	{
 		return !!(token_info.flags & CKF_PROTECTED_AUTHENTICATION_PATH);
@@ -90,6 +98,10 @@ public:
 	bool tokenInitialized() const
 	{
 		return !!(token_info.flags & CKF_TOKEN_INITIALIZED);
+	}
+	CK_VERSION firmwareVersion() const
+	{
+		return token_info.firmwareVersion;
 	}
 	QString pinInfo() const
 	{
@@ -114,31 +126,34 @@ public:
 		// issue to generate Domain Parameters
 		return manufacturerID() == "nCipher Corp. Ltd";
 	}
-	QList<QStringList> fixed_ids() const
+	struct FixedId {
+		QString name;
+		QByteArray id;
+	};
+	QList<FixedId> fixed_ids() const
 	{
-		// Yubi keys have fixed set of IDs
-		// Use QStringList to not invent a new type: (QString + unsigned)
-		static const QList<QStringList> ids {
-			{ "9a: PIV Authentication", "1" },
-			{ "9c: Digital Signature", "2" },
-			{ "9d: Key Management", "3" },
-			{ "9e: Card Authentication", "4" }
+		// Keep CKA_ID as bytes, independent of the displayed key reference.
+		static const QList<FixedId> ids {
+			{ "9a: PIV Authentication", QByteArray(1, 1) },
+			{ "9c: Digital Signature", QByteArray(1, 2) },
+			{ "9d: Key Management", QByteArray(1, 3) },
+			{ "9e: Card Authentication", QByteArray(1, 4) }
 		};
 		if (manufacturerID() == "Yubico (www.yubico.com)") {
 			if (model() == "YubiKey NEO")
 				return ids;
 			if (model() == "YubiKey YK4" || model() == "YubiKey YK5") {
-				QList<QStringList> retired(ids);
+				QList<FixedId> retired(ids);
 				for (int i=0; i< 20; i++)
-					retired.append(QStringList {
+					retired.append(FixedId {
 						QString("%1: Retired Key %2")
 								.arg(i+0x82, 0, 16).arg(i+1),
-						QString::number(i + 5)
+						QByteArray(1, char(i + 5))
 					});
 				return retired;
 			}
 		}
-		return QList<QStringList>();
+		return {};
 	}
 };
 
@@ -153,6 +168,11 @@ class pkcs11
 		CK_SESSION_HANDLE session;
 		CK_OBJECT_HANDLE p11obj;
 		static int pctr;
+		QString tokenLoginWithPrompt(const QString &name, bool so,
+			bool force, const QString &prompt);
+		enum class ContextOperation { Signature, Decryption };
+		bool readAlwaysAuthenticate(CK_BBOOL *value);
+		bool contextLogin(const tkInfo &info, ContextOperation operation);
 
 	public:
 		static pkcs11_lib_list libraries;
@@ -184,6 +204,8 @@ class pkcs11
 		void mechanismInfo(const slotid &slot, CK_MECHANISM_TYPE m,
 			CK_MECHANISM_INFO *info);
 		void startSession(const slotid &slot, bool rw = false);
+		static bool isYubiHsm(const QString &manufacturer, const QString &model);
+		void startYubiHsmSession(const QString &serial);
 
 		/* Session based functions */
 		void loadAttribute(pk11_attribute &attribute,
@@ -196,15 +218,35 @@ class pkcs11
 		void getRandom();
 		void logout();
 		bool needsLogin(bool so);
-		void login(unsigned char *pin, unsigned long pinlen, bool so);
+		void login(unsigned char *pin, unsigned long pinlen,
+			CK_USER_TYPE user, bool allowAlreadyLoggedIn = false);
 
 		void setPin(unsigned char *oldPin, unsigned long oldPinLen,
 			unsigned char *pin, unsigned long pinLen);
 		CK_OBJECT_HANDLE createObject(pk11_attlist &attrs);
 		pk11_attr_data findUniqueID(unsigned long oclass) const;
+		// Counts describe visible objects only. A negative count is unknown.
+		struct DestinationInfo {
+			struct Keys {
+				int count = -1;
+				CK_KEY_TYPE type = CK_UNAVAILABLE_INFORMATION;
+			};
+			Keys publicKeys, privateKeys;
+			int certificates = -1;
+			int storedCertificates = 0;
+			int sessionCertificates = 0;
+		};
+		static DestinationInfo observeDestination(const slotid &slot,
+				const tkInfo &expected, const QByteArray &id);
+		void checkFixedKeyId(const pk11_attr_data &id,
+				const QString &destination = {}) const;
 		pk11_attr_data generateKey(QString name,
 			unsigned long ec_rsa_mech, unsigned long bits, int nid,
-			const pk11_attr_data &id);
+			const pk11_attr_data &id,
+			const Ykcs11GenerationPolicy &policy = {});
+		static bool isYkcs11Piv(const slotid &slot);
+		static void checkGenerationPolicy(const slotid &slot,
+			const tkInfo &info, const Ykcs11GenerationPolicy &policy);
 		int deleteObjects(QList<CK_OBJECT_HANDLE> objects);
 		EVP_PKEY *getPrivateKey(EVP_PKEY *pub, CK_OBJECT_HANDLE obj);
 		int encrypt(int flen, const unsigned char *from,

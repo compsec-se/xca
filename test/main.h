@@ -32,17 +32,26 @@ class test_main: public QObject
 	void cleanupTestCase();
 	void cleanup();
 	void newKey();
+#ifdef MOCK_PKCS11
+	void newKeyPolicy_data();
+	void newKeyPolicy();
+	void newKeyPolicySelection();
+	void newKeyPolicyRememberDefault();
+#endif
 	void importPEM();
 	void importExplicitEC_data();
 	void importExplicitEC();
 	void exportFormat();
 	void revoke();
+	void crlSigning();
 	void testValidity();
 	void mlkemSigning();
 	void pqcClipboardPem();
 	void pqcOutputFormats();
 	void pqcSeedFormatSelection();
+	void certificateSigning();
 	void compareKeys();
+	void csrSigning();
 
   public:
 	template <class T> static T *findWindow(const QString &name)

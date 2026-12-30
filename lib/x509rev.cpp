@@ -259,6 +259,5 @@ bool x509revList::sqlUpdate(QVariant caId)
 	}
 
 	merged = false;
-	TransCommit();
-	return true;
+	return TransCommit();
 }

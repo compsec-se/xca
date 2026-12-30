@@ -12,9 +12,9 @@
 
 class xcaWarning_i *xcaWarning::gui;
 
-bool xcaWarningCore::print_cmdline(const char *color, const QString &msg)
+bool xcaWarningCore::print_cmdline(const char *color, const QString &msg, FILE *stream)
 {
-	console_write(stdout, QString("%1:" COL_RESET " %2\n")
+	console_write(stream, QString("%1:" COL_RESET " %2\n")
 				.arg(color).arg(msg).toUtf8());
 	return true;
 }
@@ -26,7 +26,7 @@ void xcaWarningCore::information(const QString &msg)
 
 void xcaWarningCore::warning(const QString &msg)
 {
-	print_cmdline(COL_RED "Warning", msg);
+	print_cmdline(COL_RED "Warning", msg, stderr);
 }
 
 bool xcaWarningCore::yesno(const QString &msg)
@@ -41,12 +41,14 @@ bool xcaWarningCore::okcancel(const QString &msg)
 
 void xcaWarningCore::sqlerror(QSqlError err)
 {
-	warning(err.text());
+	error(err.text());
 }
 
 void xcaWarningCore::error(const QString &msg)
 {
-	print_cmdline(COL_RED "Error", msg);
+	constexpr int limit = 4096;
+	print_cmdline(COL_RED "Error", msg.size() > limit ?
+			msg.left(limit) + "..." : msg, stderr);
 }
 
 void xcaWarningCore::warningv3(const QString &msg, const extList &el)

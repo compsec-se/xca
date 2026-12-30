@@ -9,6 +9,7 @@
 #include "pk11_attribute.h"
 #include "exception.h"
 #include <QObject>
+#include <limits>
 
 void pk11_attribute::load(const slotid &slot,
 			CK_SESSION_HANDLE sess, CK_OBJECT_HANDLE obj)
@@ -30,13 +31,21 @@ void pk11_attr_data::load(const slotid &slot,
 	attr.ulValueLen = 0;
 	rv = slot.p11()->C_GetAttributeValue(sess, obj, &attr, 1);
 	if (rv == CKR_OK) {
-		attr.pValue = malloc(attr.ulValueLen +1);
+		const CK_ULONG capacity = attr.ulValueLen;
+		if (capacity > std::numeric_limits<int>::max())
+			pk11error("C_GetAttributeValue(data)", CKR_ATTRIBUTE_VALUE_INVALID);
+		attr.pValue = malloc(capacity + 1);
 		Q_CHECK_PTR(attr.pValue);
-		rv = slot.p11()->C_GetAttributeValue(sess, obj, &attr, 1); \
-		if (rv == CKR_OK)
+		rv = slot.p11()->C_GetAttributeValue(sess, obj, &attr, 1);
+		if (rv == CKR_OK && attr.ulValueLen <= capacity)
 			return;
+		// On error the module can replace the length with
+		// CK_UNAVAILABLE_INFORMATION. Only clear the allocated buffer.
+		attr.ulValueLen = capacity;
+		if (rv == CKR_OK)
+			rv = CKR_BUFFER_TOO_SMALL;
 	}
-	pk11error("C_GetAttributeValue(data)", rv); \
+	pk11error("C_GetAttributeValue(data)", rv);
 }
 
 void pk11_attr_data::setValue(const unsigned char *ptr, unsigned long len)

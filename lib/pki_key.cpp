@@ -698,21 +698,20 @@ EVP_PKEY *pki_key::fromParamData(QSharedPointer<OSSL_PARAM_BLD> bld,
 		const QMap<const char *, BIGNUM*> &params, int keytype) const
 {
 	EVP_PKEY *pk = nullptr;
-	EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_id(keytype, nullptr);
-	Q_CHECK_PTR(ctx);
-	pki_openssl_error();
-	if (EVP_PKEY_fromdata_init(ctx) <= 0)
-		return nullptr;
+	QSharedPointer<EVP_PKEY_CTX> ctx(EVP_PKEY_CTX_new_id(keytype, nullptr),
+					EVP_PKEY_CTX_free);
+	Q_CHECK_PTR(ctx.data());
 	for (auto i = params.cbegin(), end = params.cend(); i != end; ++i) {
 		OSSL_PARAM_BLD_push_BN(bld.get(), i.key(), i.value());
 		qDebug() << qPrintable(i.key()) << ": "
 				<< BioByteArray(i.value()).qstring();
 	}
 	OSSL_PARAM *pa = OSSL_PARAM_BLD_to_param(bld.get());
-	EVP_PKEY_fromdata(ctx, &pk, EVP_PKEY_KEYPAIR, pa);
-	OSSL_PARAM_free(pa);
 	for (auto i = params.cbegin(), end = params.cend(); i != end; ++i)
 		BN_free(i.value());
+	if (pa && EVP_PKEY_fromdata_init(ctx.data()) > 0)
+		EVP_PKEY_fromdata(ctx.data(), &pk, EVP_PKEY_KEYPAIR, pa);
+	OSSL_PARAM_free(pa);
 	pki_openssl_error();
 	return pk;
 }

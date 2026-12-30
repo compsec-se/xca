@@ -23,6 +23,7 @@
 #include <openssl/opensslv.h>
 #include <openssl/rand.h>
 #include <openssl/evp.h>
+#include <QRegularExpression>
 #include <QThread>
 
 #include "PwDialogCore.h"
@@ -31,6 +32,14 @@
 #pragma message ("split PwDialog into console and GUI")
 #include "ui_SelectToken.h"
 #include <QPushButton>
+
+namespace {
+// YKCS11 pkcs11y.h defines these private-key attributes as CK_BYTE values.
+constexpr CK_ATTRIBUTE_TYPE CKA_YUBICO_TOUCH_POLICY =
+	CKA_VENDOR_DEFINED + 0x59554201UL;
+constexpr CK_ATTRIBUTE_TYPE CKA_YUBICO_PIN_POLICY =
+	CKA_VENDOR_DEFINED + 0x59554202UL;
+}
 
 void waitcursor(int start, int line)
 {
@@ -74,15 +83,115 @@ void pkcs11::closeSession(const slotid &slot)
 void pkcs11::startSession(const slotid &slot, bool rw)
 {
 	CK_RV rv;
+	CK_SESSION_HANDLE handle = CK_INVALID_HANDLE;
 	unsigned long flags = CKF_SERIAL_SESSION | (rw ? CKF_RW_SESSION : 0);
 
 	closeSession(slot);
 
 	CALL_P11_C(slot.lib, C_OpenSession,
-			slot.id, flags, NULL, NULL, &session);
+			slot.id, flags, NULL, NULL, &handle);
 	if (rv != CKR_OK)
 		pk11error(slot, "C_OpenSession", rv);
 	p11slot = slot;
+	session = handle;
+}
+
+static const char yubicoManufacturer[] = "Yubico (www.yubico.com)";
+
+bool pkcs11::isYubiHsm(const QString &manufacturer, const QString &model)
+{
+	return manufacturer.trimmed() == yubicoManufacturer && model.trimmed() == "YubiHSM";
+}
+
+static bool isYubiHsmModule(pkcs11_lib *lib)
+{
+	if (!lib || !lib->isLoaded() || !lib->ptr()->C_GetInfo)
+		return false;
+
+	CK_INFO info{};
+	CK_RV rv;
+	CALL_P11_C(lib, C_GetInfo, &info);
+	return rv == CKR_OK &&
+		UTF8QSTRING(info.manufacturerID, sizeof(info.manufacturerID)) == yubicoManufacturer &&
+		UTF8QSTRING(info.libraryDescription, sizeof(info.libraryDescription)) ==
+			"YubiHSM PKCS#11 Library";
+}
+
+// A YubiHSM can hide even public objects until the user logs in. Route the
+// prompt by module, model and serial before looking for the stored key.
+void pkcs11::startYubiHsmSession(const QString &serial)
+{
+	if (serial.isEmpty())
+		throw errorEx(QObject::tr("The stored YubiHSM serial number is missing."));
+
+	auto matches = [&serial](const tkInfo &info) {
+		return isYubiHsm(info.manufacturerID(), info.model()) && info.serial() == serial;
+	};
+	slotid selected(nullptr, 0);
+	for (int i = 0; i < libraries.rowCount(); ++i) {
+		auto *lib = libraries.libByModelIndex(libraries.index(i, 0));
+		if (!isYubiHsmModule(lib))
+			continue;
+		for (CK_SLOT_ID id : lib->getSlotList()) {
+			const slotid candidate(lib, id);
+			tkInfo info;
+			CK_RV rv = tokenInfo(candidate, &info);
+			if (rv == CKR_TOKEN_NOT_PRESENT)
+				continue;
+			if (rv != CKR_OK)
+				pk11error(candidate, "C_GetTokenInfo", rv);
+			if (!matches(info))
+				continue;
+			if (selected.lib)
+				throw errorEx(QObject::tr("More than one slot matches YubiHSM #%1.").arg(serial));
+			selected = candidate;
+		}
+	}
+	if (!selected.lib)
+		throw errorEx(QObject::tr("YubiHSM #%1 was not found.").arg(serial));
+
+	startSession(selected, false);
+	auto checkSession = [&]() {
+		CK_SESSION_INFO info{};
+		CK_RV rv;
+		CALL_P11_C(p11slot.lib, C_GetSessionInfo, session, &info);
+		if (rv != CKR_OK)
+			pk11error("C_GetSessionInfo", rv);
+		const auto token = tokenInfo();
+		if (info.slotID != selected.id || !isYubiHsmModule(selected.lib) ||
+			!matches(token))
+			throw errorEx(QObject::tr("The selected YubiHSM has changed."));
+		if (info.state == CKS_RO_PUBLIC_SESSION && token.protAuthPath())
+			throw errorEx(QObject::tr("This YubiHSM requires a protected authentication path."));
+		return info.state;
+	};
+
+	// Login is shared by sessions on a slot. Never log out another caller.
+	const CK_STATE state = checkSession();
+	if (state == CKS_RO_USER_FUNCTIONS)
+		return;
+	if (state != CKS_RO_PUBLIC_SESSION)
+		throw errorEx(QObject::tr("Unexpected YubiHSM session state."));
+
+	Passwd pin;
+	pass_info prompt(XCA_TITLE, QObject::tr(
+		"Enter the credentials for YubiHSM #%1.\n"
+		"For password login, type the four hexadecimal digits of the authentication key ID "
+		"immediately followed by the password.\n"
+		"Leave hexadecimal conversion unchecked.").arg(serial));
+	prompt.setPin();
+	if (PwDialogCore::execute(&prompt, &pin) != pw_ok)
+		throw errorEx(QObject::tr("YubiHSM login cancelled."));
+
+	// The user may have changed devices while the dialog was open.
+	if (checkSession() != CKS_RO_PUBLIC_SESSION)
+		throw errorEx(QObject::tr("The YubiHSM session changed during login."));
+	CK_RV rv;
+	CALL_P11_C(p11slot.lib, C_Login, session, CKU_USER, pin.constUchar(), pin.size());
+	if (rv != CKR_OK)
+		pk11error("C_Login", rv);
+	if (checkSession() != CKS_RO_USER_FUNCTIONS)
+		throw errorEx(QObject::tr("The YubiHSM session is not authenticated."));
 }
 
 void pkcs11::getRandom()
@@ -178,32 +287,48 @@ bool pkcs11::needsLogin(bool so)
 	return true;
 }
 
-void pkcs11::login(unsigned char *pin, unsigned long pinlen, bool so)
+void pkcs11::login(unsigned char *pin, unsigned long pinlen,
+		CK_USER_TYPE user, bool allowAlreadyLoggedIn)
 {
-	unsigned long user = so ? CKU_SO : CKU_USER;
 	CK_RV rv;
+	const bool worker = QThread::currentThread() != qApp->thread();
 
 	p11slot.isValid();
-	CALL_P11_C(p11slot.lib, C_Login, session, user, pin, pinlen);
-	if (rv != CKR_OK && rv != CKR_USER_ALREADY_LOGGED_IN)
+	if (!worker) {
+		CALL_P11_C(p11slot.lib, C_Login, session, user, pin, pinlen);
+	} else {
+		// The protected authentication path runs in a worker thread.
+		// CALL_P11_C would access QApplication's cursor from that thread.
+		rv = p11slot.p11()->C_Login(session, user, pin, pinlen);
+		ign_openssl_error();
+	}
+	if (rv != CKR_OK &&
+		!(allowAlreadyLoggedIn && rv == CKR_USER_ALREADY_LOGGED_IN)) {
+		if (worker)
+			throw errorEx(QObject::tr("PKCS#11 function 'C_Login' failed: %1")
+				.arg(pk11errorString(rv)));
 		pk11error("C_Login", rv);
+	}
 }
 
 class pinPadLoginThread: public QThread
 {
-	bool so;
+	CK_USER_TYPE user;
+	bool allowAlreadyLoggedIn;
 	pkcs11 *p11;
     public:
 	errorEx err;
-	pinPadLoginThread(pkcs11 *_p11, bool _so) : QThread()
+	pinPadLoginThread(pkcs11 *_p11, CK_USER_TYPE _user,
+			bool _allowAlreadyLoggedIn) : QThread()
 	{
-		so = _so;
+		user = _user;
+		allowAlreadyLoggedIn = _allowAlreadyLoggedIn;
 		p11 = _p11;
 	}
 	void run()
 	{
 		try {
-			p11->login(NULL, 0, so);
+			p11->login(NULL, 0, user, allowAlreadyLoggedIn);
 		} catch (errorEx &e) {
 			err = e;
 		}
@@ -227,18 +352,31 @@ static QDialog *newPinPadBox()
 
 bool pkcs11::tokenLoginForModification()
 {
-	 tkInfo ti = tokenInfo();
-	 return !tokenLogin(ti.label(), ti.need_SO_for_object_mod()).isNull();
+	tkInfo ti = tokenInfo();
+	const bool so = ti.need_SO_for_object_mod();
+	QString prompt;
+	if (so && isYkcs11Piv(p11slot)) {
+		prompt = QObject::tr("Please enter the PIV Management Key for token %1 as hexadecimal text.\n"
+			"If it is PIN-protected, enter the PIV PIN instead.\n"
+			"Do not enter the PUK. Leave the hexadecimal conversion checkbox unchecked.");
+	}
+	return !tokenLoginWithPrompt(ti.label(), so, false, prompt).isNull();
 }
 
 QString pkcs11::tokenLogin(const QString &name, bool so, bool force)
 {
+	return tokenLoginWithPrompt(name, so, force, QString());
+}
+
+QString pkcs11::tokenLoginWithPrompt(const QString &name, bool so,
+		bool force, const QString &prompt)
+{
 	Passwd pin;
 	bool need_login;
 
-	QString text = so ?
+	QString text = prompt.isEmpty() ? (so ?
 		QObject::tr("Please enter the SO PIN (PUK) of the token %1"):
-		QObject::tr("Please enter the PIN of the token %1");
+		QObject::tr("Please enter the PIN of the token %1")) : prompt;
 
 	pass_info p(XCA_TITLE, text.arg(name));
 	p.setPin();
@@ -250,7 +388,7 @@ QString pkcs11::tokenLogin(const QString &name, bool so, bool force)
 			pin = ""; // Indicate success
 			QDialog *pinpadbox = newPinPadBox();
 			pinpadbox->show();
-			pinPadLoginThread ppt(this, so);
+			pinPadLoginThread ppt(this, so ? CKU_SO : CKU_USER, true);
 			ppt.start();
 			while(!ppt.wait(20)) {
 				qApp->processEvents();
@@ -262,12 +400,71 @@ QString pkcs11::tokenLogin(const QString &name, bool so, bool force)
 		} else {
 			if (PwDialogCore::execute(&p, &pin, false) != 1)
 				return QString();
-			login(pin.constUchar(), pin.size(), so);
+			login(pin.constUchar(), pin.size(),
+				so ? CKU_SO : CKU_USER, true);
 		}
 	} else {
 		return QString("");
 	}
 	return QString(pin);
+}
+
+QString tkInfo::displayName() const
+{
+	const QString tokenLabel = label().simplified();
+	QString name = tokenLabel;
+	const QString type = model().simplified();
+	const QString number = serial().simplified();
+	if (name.isEmpty())
+		name = type;
+	else if (!type.isEmpty() && type != name)
+		name += " (" + type + ")";
+	if (name.isEmpty())
+		name = manufacturerID().simplified();
+
+	// Some providers already include the serial number in the label.
+	if (!number.isEmpty()) {
+		const QRegularExpression serialWord("(?<![a-zA-Z0-9])" +
+				QRegularExpression::escape(number) + "(?![a-zA-Z0-9])");
+		if (!tokenLabel.contains(serialWord))
+			name += " #" + number;
+	}
+	return name.isEmpty() ? QObject::tr("Unnamed token") : name.trimmed();
+}
+
+bool pkcs11::contextLogin(const tkInfo &info, ContextOperation operation)
+{
+	if (info.protAuthPath()) {
+		if (!IS_GUI_APP) {
+			login(NULL, 0, CKU_CONTEXT_SPECIFIC);
+			return true;
+		}
+		QDialog *pinpadbox = newPinPadBox();
+		pinpadbox->setWindowModality(Qt::ApplicationModal);
+		pinpadbox->setWindowFlag(Qt::WindowCloseButtonHint, false);
+		pinpadbox->show();
+		pinPadLoginThread ppt(this, CKU_CONTEXT_SPECIFIC, false);
+		ppt.start();
+		while (!ppt.wait(20)) {
+			qApp->processEvents();
+			pinpadbox->raise();
+		}
+		delete pinpadbox;
+		if (!ppt.err.isEmpty())
+			throw errorEx(ppt.err);
+		return true;
+	}
+
+	Passwd pin;
+	const QString text = operation == ContextOperation::Signature ?
+		QObject::tr("Please enter the PIN of the token %1 for this signature") :
+		QObject::tr("Please enter the PIN of the token %1 for this decryption");
+	pass_info prompt(XCA_TITLE, text.arg(info.label()));
+	prompt.setPin();
+	if (PwDialogCore::execute(&prompt, &pin, false) != pw_ok)
+		return false;
+	login(pin.constUchar(), pin.size(), CKU_CONTEXT_SPECIFIC);
+	return true;
 }
 
 bool pkcs11::selectToken(slotid *slot, QWidget *w)
@@ -284,8 +481,7 @@ bool pkcs11::selectToken(slotid *slot, QWidget *w)
 			if (rv == CKR_TOKEN_NOT_PRESENT)
 				continue;
 			slotsWithToken.append(i);
-			slotnames << QString("%1 (#%2)").
-				arg(info.label()).arg(info.serial());
+			slotnames << info.displayName();
 		} catch (errorEx &e) {
 			XCA_WARN(QString("Error: %1").arg(e.getString()));
 		}
@@ -483,13 +679,125 @@ pk11_attr_data pkcs11::findUniqueID(unsigned long oclass) const
 	return id;
 }
 
+pkcs11::DestinationInfo pkcs11::observeDestination(const slotid &slot,
+				const tkInfo &expected, const QByteArray &id)
+{
+	if (id.isEmpty() || !slot.lib || !slot.p11())
+		return {};
+
+	pkcs11 preview;
+	DestinationInfo result;
+	auto objects = [&](CK_OBJECT_CLASS type) {
+		pk11_attlist atts(pk11_attr_data(CKA_ID, id));
+		atts << pk11_attr_ulong(CKA_CLASS, type);
+		return preview.objectList(atts);
+	};
+	auto read = [&](CK_OBJECT_HANDLE object, CK_ATTRIBUTE_TYPE type, auto &value) {
+		if (!slot.p11()->C_GetAttributeValue)
+			return false;
+		CK_ATTRIBUTE attr{type, &value, sizeof(value)};
+		CK_RV rv;
+		CALL_P11_C(slot.lib, C_GetAttributeValue, preview.session, object, &attr, 1);
+		return rv == CKR_OK && attr.ulValueLen == sizeof(value);
+	};
+	auto keys = [&](CK_OBJECT_CLASS type, DestinationInfo::Keys &info) {
+		const auto matches = objects(type);
+		info.count = matches.size();
+		CK_KEY_TYPE keyType = CK_UNAVAILABLE_INFORMATION;
+		if (info.count == 1 && read(matches.first(), CKA_KEY_TYPE, keyType))
+			info.type = keyType;
+	};
+	try {
+		preview.startSession(slot, false);
+		if (!expected.sameToken(preview.tokenInfo()))
+			return {};
+		keys(CKO_PUBLIC_KEY, result.publicKeys);
+		keys(CKO_PRIVATE_KEY, result.privateKeys);
+		const auto certs = objects(CKO_CERTIFICATE);
+		result.certificates = certs.size();
+		for (auto cert : certs) {
+			CK_BBOOL stored = 0xff;
+			if (!read(cert, CKA_TOKEN, stored))
+				continue;
+			if (stored == CK_TRUE)
+				++result.storedCertificates;
+			else if (stored == CK_FALSE)
+				++result.sessionCertificates;
+		}
+		if (!expected.sameToken(preview.tokenInfo()))
+			return {};
+	} catch (const errorEx &) {
+		// Incomplete searches cannot establish absence. Discard this session.
+		return {};
+	}
+	return result;
+}
+
+void pkcs11::checkFixedKeyId(const pk11_attr_data &id, const QString &destination) const
+{
+	// Match the exact ID in this session. A key may have no certificate.
+	for (auto type : {CKO_PUBLIC_KEY, CKO_PRIVATE_KEY, CKO_CERTIFICATE}) {
+		pk11_attlist atts(id);
+		atts << pk11_attr_ulong(CKA_CLASS, type);
+		if (objectList(atts).isEmpty())
+			continue;
+
+		const QString where = destination.isEmpty() ?
+			QString("CKA_ID %1").arg(QString::fromLatin1(id.getData().toHex().toUpper())) :
+			destination;
+		if (type != CKO_CERTIFICATE)
+			throw errorEx(QObject::tr(
+				"The token already contains a key at %1. Choose another slot.").arg(where));
+
+		// A session certificate may also indicate an existing key.
+		atts << pk11_attr_bool(CKA_TOKEN, true);
+		if (objectList(atts).isEmpty())
+			throw errorEx(QObject::tr(
+				"A session certificate is visible at %1. Choose another slot.").arg(where));
+		throw errorEx(QObject::tr(
+			"The token already contains a certificate at %1. Choose another slot.").arg(where));
+	}
+}
+
+bool pkcs11::isYkcs11Piv(const slotid &slot)
+{
+	if (!slot.lib || !slot.p11() || !slot.p11()->C_GetInfo)
+		return false;
+	CK_INFO info{};
+	// This can also run in the key generation worker: no QApplication access.
+	CK_RV rv = slot.p11()->C_GetInfo(&info);
+	ign_openssl_error();
+	if (rv != CKR_OK)
+		return false;
+	return UTF8QSTRING(info.manufacturerID, sizeof(info.manufacturerID)) ==
+			"Yubico (www.yubico.com)" &&
+		UTF8QSTRING(info.libraryDescription,
+			sizeof(info.libraryDescription)) ==
+			"PKCS#11 PIV Library (SP-800-73)";
+}
+
+void pkcs11::checkGenerationPolicy(const slotid &slot, const tkInfo &info,
+		const Ykcs11GenerationPolicy &policy)
+{
+	if (!policy.valid())
+		throw errorEx(QObject::tr("Invalid token key policy"));
+	if (!policy.explicitPolicy())
+		return;
+	if (!isYkcs11Piv(slot))
+		throw errorEx(QObject::tr("The selected PKCS#11 module does not support the requested key policy"));
+	if (!policy.supportedByFirmware(info.firmwareVersion()))
+		throw errorEx(QObject::tr("The token firmware does not support the requested key policy"));
+}
+
 pk11_attr_data pkcs11::generateKey(QString name, unsigned long mech,
-				unsigned long bits, int nid, const pk11_attr_data &id)
+				unsigned long bits, int nid, const pk11_attr_data &id,
+				const Ykcs11GenerationPolicy &policy)
 {
 #ifdef OPENSSL_NO_EC
 	(void)nid;
 #endif
 	tkInfo ti = tokenInfo();
+	checkGenerationPolicy(p11slot, ti, policy);
 	CK_RV rv;
 	CK_OBJECT_HANDLE pubkey, privkey, dsa_param_obj;
 	pk11_attlist priv_atts, pub_atts, dsa_param;
@@ -512,6 +820,16 @@ pk11_attr_data pkcs11::generateKey(QString name, unsigned long mech,
 		pk11_attr_bool(CKA_DECRYPT, true) <<
 		pk11_attr_bool(CKA_SIGN, true) <<
 		pk11_attr_bool(CKA_UNWRAP, true);
+	if (policy.pin != Ykcs11GenerationPolicy::Pin::DeviceDefault) {
+		const CK_BYTE value = static_cast<CK_BYTE>(policy.pin);
+		priv_atts << pk11_attr_data(CKA_YUBICO_PIN_POLICY, &value,
+							 sizeof(value));
+	}
+	if (policy.touch != Ykcs11GenerationPolicy::Touch::DeviceDefault) {
+		const CK_BYTE value = static_cast<CK_BYTE>(policy.touch);
+		priv_atts << pk11_attr_data(CKA_YUBICO_TOUCH_POLICY, &value,
+							 sizeof(value));
+	}
 
 	switch (mech) {
 	case CKM_RSA_PKCS_KEY_PAIR_GEN:
@@ -596,16 +914,48 @@ QList<CK_OBJECT_HANDLE> pkcs11::objectList(pk11_attlist &atts) const
 		CALL_P11_C(p11slot.lib, C_FindObjects, session,
 				objects, 256, &len);
 		if (rv != CKR_OK)
-			pk11error("C_FindObjects", rv);
+			break;
 		for (i=0; i<len; i++)
 			list += objects[i];
 	} while (len);
 
+	// Always end an initialized search, preserving the original failure.
+	const CK_RV findResult = rv;
 	CALL_P11_C(p11slot.lib, C_FindObjectsFinal, session);
+	if (findResult != CKR_OK)
+		pk11error("C_FindObjects", findResult);
 	if (rv != CKR_OK)
 		pk11error("C_FindObjectsFinal", rv);
 
 	return list;
+}
+
+bool pkcs11::readAlwaysAuthenticate(CK_BBOOL *value)
+{
+	CK_RV rv;
+	*value = CK_FALSE;
+	CK_ATTRIBUTE attribute = { CKA_ALWAYS_AUTHENTICATE,
+		value, sizeof(*value) };
+
+	// An absent attribute has the PKCS#11 default value CK_FALSE.
+	CALL_P11_C(p11slot.lib, C_GetAttributeValue, session, p11obj,
+			&attribute, 1);
+	if (rv == CKR_ATTRIBUTE_TYPE_INVALID) {
+		*value = CK_FALSE;
+		return true;
+	}
+	if (rv != CKR_OK) {
+		// A failed read cannot establish that per-operation login is unnecessary.
+		qWarning() << "Unable to read CKA_ALWAYS_AUTHENTICATE:"
+			<< pk11errorString(rv);
+		return false;
+	}
+	if (attribute.ulValueLen != sizeof(CK_BBOOL) ||
+		(*value != CK_FALSE && *value != CK_TRUE)) {
+		qWarning() << "Invalid CKA_ALWAYS_AUTHENTICATE value";
+		return false;
+	}
+	return true;
 }
 
 int pkcs11::decrypt(int flen, const unsigned char *from,
@@ -614,18 +964,48 @@ int pkcs11::decrypt(int flen, const unsigned char *from,
 	CK_MECHANISM mech;
 	CK_ULONG size = tolen;
 	CK_RV rv;
+	CK_BBOOL alwaysAuthenticate;
+	tkInfo info;
+
+	if (session == CK_INVALID_HANDLE ||
+		!readAlwaysAuthenticate(&alwaysAuthenticate))
+		return -1;
+	if (alwaysAuthenticate != CK_FALSE) {
+		rv = tokenInfo(p11slot, &info);
+		if (rv != CKR_OK) {
+			qWarning() << "Unable to read token information:"
+				<< pk11errorString(rv);
+			return -1;
+		}
+	}
 
 	memset(&mech, 0, sizeof(mech));
 	mech.mechanism = m;
 
 	CALL_P11_C(p11slot.lib, C_DecryptInit, session, &mech, p11obj);
-	if (rv == CKR_OK)
-		CALL_P11_C(p11slot.lib, C_Decrypt, session,
-			(CK_BYTE *)from, flen, to, &size);
-
 	if (rv != CKR_OK) {
-		qDebug() << "Error: C_Decrypt(init):"
-			 << pk11errorString(rv);
+		qDebug() << "Error: C_DecryptInit:" << pk11errorString(rv);
+		return -1;
+	}
+	if (alwaysAuthenticate != CK_FALSE) {
+		bool authenticated = false;
+		try {
+			authenticated = contextLogin(info, ContextOperation::Decryption);
+		} catch (const errorEx &err) {
+			qWarning() << err.getString();
+		} catch (enum open_result) {
+			qWarning() << "PKCS#11 context authentication unavailable";
+		}
+		if (!authenticated) {
+			// Closing the session also ends the initialized decrypt operation.
+			try { closeSession(p11slot); } catch (...) { }
+			return -1;
+		}
+	}
+	CALL_P11_C(p11slot.lib, C_Decrypt, session,
+			(CK_BYTE *)from, flen, to, &size);
+	if (rv != CKR_OK) {
+		qDebug() << "Error: C_Decrypt:" << pk11errorString(rv);
 		return -1;
 	}
 	return size;
@@ -637,17 +1017,49 @@ int pkcs11::encrypt(int flen, const unsigned char *from,
 	CK_MECHANISM mech;
 	CK_ULONG size = tolen;
 	CK_RV rv;
+	CK_BBOOL alwaysAuthenticate;
+	tkInfo info;
+
+	if (session == CK_INVALID_HANDLE ||
+		!readAlwaysAuthenticate(&alwaysAuthenticate))
+		return -1;
+	if (alwaysAuthenticate != CK_FALSE) {
+		rv = tokenInfo(p11slot, &info);
+		if (rv != CKR_OK) {
+			qWarning() << "Unable to read token information:"
+				<< pk11errorString(rv);
+			return -1;
+		}
+	}
 
 	memset(&mech, 0, sizeof(mech));
 	mech.mechanism = m;
 
 	CALL_P11_C(p11slot.lib, C_SignInit, session, &mech, p11obj);
-	if (rv == CKR_OK)
-		CALL_P11_C(p11slot.lib, C_Sign, session,
-				(CK_BYTE *)from, flen, to, &size);
+	if (rv != CKR_OK) {
+		qDebug() << "Error: C_SignInit:" << pk11errorString(rv);
+		return -1;
+	}
+	if (alwaysAuthenticate != CK_FALSE) {
+		bool authenticated = false;
+		try {
+			authenticated = contextLogin(info, ContextOperation::Signature);
+		} catch (const errorEx &err) {
+			qWarning() << err.getString();
+		} catch (enum open_result) {
+			qWarning() << "PKCS#11 context authentication unavailable";
+		}
+		if (!authenticated) {
+			// Closing the session also ends the initialized sign operation.
+			try { closeSession(p11slot); } catch (...) { }
+			return -1;
+		}
+	}
+	CALL_P11_C(p11slot.lib, C_Sign, session,
+			(CK_BYTE *)from, flen, to, &size);
 
 	if (rv != CKR_OK) {
-		qDebug() << "Error: C_Sign(init):"
+		qDebug() << "Error: C_Sign:"
 			 << pk11errorString(rv);
 		return -1;
 	}

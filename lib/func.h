@@ -10,6 +10,7 @@
 
 #include <QByteArray>
 #include <QMap>
+#include <QScopedValueRollback>
 #include <QSettings>
 
 #include "base.h"
@@ -24,6 +25,20 @@
 class Validity;
 class QPixmap;
 extern bool is_gui_app;
+
+// Keep incidental console messages out of PEM data for this command only.
+class ConsoleOutput
+{
+	inline static thread_local bool pemToStdout = false;
+	QScopedValueRollback<bool> restore;
+
+  public:
+	explicit ConsoleOutput(bool pem) : restore(pemToStdout, pem) {}
+	static FILE *messageStream()
+	{
+		return pemToStdout ? stderr : stdout;
+	}
+};
 
 int console_write(FILE *fp, const QByteArray &ba);
 Passwd readPass();

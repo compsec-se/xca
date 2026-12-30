@@ -124,7 +124,7 @@ void db_crl::exportItems(const QModelIndexList &indexes,
 		writeVcalendar(file, vcal);
 }
 
-pki_crl *db_crl::newCrl(const crljob &task, QString name)
+pki_crl *db_crl::newCrl(const crljob &task, QString name, bool notify)
 {
 	pki_crl *crl = NULL;
 	pki_x509 *cert = task.issuer;
@@ -157,12 +157,13 @@ pki_crl *db_crl::newCrl(const crljob &task, QString name)
 		}
 		if (task.setCrlNumber) {
 			crl->setCrlNumber(task.crlNumber);
-			cert->setCrlNumber(task.crlNumber);
 		}
 		crl->setIssuer(cert);
 		crl->setLastUpdate(task.lastUpdate);
 		crl->setNextUpdate(task.nextUpdate);
 		crl->sign(cert->getRefKey(), task.hashAlgo);
+		if (task.setCrlNumber)
+			cert->setCrlNumber(task.crlNumber);
 
 		Transaction;
 		if (!TransBegin())
@@ -190,7 +191,8 @@ pki_crl *db_crl::newCrl(const crljob &task, QString name)
 		if (err.isValid())
 			throw errorEx(tr("Database error: %1").arg(err.text()));
 		TransCommit();
-		createSuccess(crl);
+		if (notify)
+			createSuccess(crl);
 	}
 	catch (errorEx &err) {
 		XCA_ERROR(err);

@@ -41,6 +41,7 @@ void pki_multi::append_item(pki_base *pki)
 {
 	pki_multi *m = dynamic_cast<pki_multi*>(pki);
 	if (m) {
+		incomplete |= m->incomplete;
 		multi += m->multi;
 		m->multi.clear();
 		delete m;
@@ -124,10 +125,12 @@ void pki_multi::fromPEMbyteArray(const QByteArray &_ba, const QString &name)
 			openssl_error();
 			append_item(item);
 		} catch (errorEx &err) {
+			incomplete = true;
 			XCA_ERROR(err);
 			delete item;
 			item = NULL;
 		} catch (...) {
+			incomplete = true;
 			delete item;
 			item = NULL;
 		}

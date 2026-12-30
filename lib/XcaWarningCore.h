@@ -10,14 +10,18 @@
 
 #include "base.h"
 #include "exception.h"
+#include "func.h"
 #include "x509v3ext.h"
 #include <QSqlError>
 #include <QSqlDatabase>
+#include <stdio.h>
 
 #define XCA_INFO(msg) xcaWarning::information(msg)
 #define XCA_WARN(msg) xcaWarning::warning(msg)
 #define XCA_YESNO(msg) xcaWarning::yesno(msg)
+#define XCA_CONFIRM_TOKEN_DELETION(msg) xcaWarning::confirmTokenDeletion(msg)
 #define XCA_OKCANCEL(msg) xcaWarning::okcancel(msg)
+#define XCA_RETRY_TOKEN_LOOKUP(msg) xcaWarning::retryTokenLookup(msg)
 #define XCA_ERROR(err) xcaWarning::error(err)
 #define XCA_SQLERROR(err) xcaWarning::sqlerror(err)
 #define XCA_PASSWD_ERROR() XCA_WARN(QObject::tr("Password verify error, please try again"))
@@ -29,7 +33,13 @@ class xcaWarning_i
 	virtual void warning(const QString &msg) = 0;
 	virtual void warningv3(const QString &msg, const extList &el) = 0;
 	virtual bool yesno(const QString &msg) = 0;
+	virtual bool confirmTokenDeletion(const QString &msg)
+	{
+		return yesno(msg);
+	}
 	virtual bool okcancel(const QString &msg) = 0;
+	// Only an explicit user decision should repeat token discovery.
+	virtual bool retryTokenLookup(const QString &) { return false; }
 	virtual void sqlerror(QSqlError err) = 0;
 	virtual void error(const QString &msg) = 0;
 	virtual ~xcaWarning_i() { };
@@ -40,7 +50,8 @@ class xcaWarningCore : public QObject, public xcaWarning_i
 	Q_OBJECT
 
   protected:
-	virtual bool print_cmdline(const char *color, const QString &msg);
+	virtual bool print_cmdline(const char *color, const QString &msg,
+				   FILE *stream = ConsoleOutput::messageStream());
 
   public:
 	void information(const QString &msg);
@@ -77,9 +88,17 @@ class xcaWarning
 	{
 		return gui->yesno(msg);
 	}
+	static bool confirmTokenDeletion(const QString &msg)
+	{
+		return gui->confirmTokenDeletion(msg);
+	}
 	static bool okcancel(const QString &msg)
 	{
 		return gui->okcancel(msg);
+	}
+	static bool retryTokenLookup(const QString &msg)
+	{
+		return gui->retryTokenLookup(msg);
 	}
 	static void sqlerror(QSqlError err)
 	{

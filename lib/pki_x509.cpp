@@ -17,6 +17,7 @@
 #include "exception.h"
 #include "pass_info.h"
 
+#include <memory>
 #include <openssl/rand.h>
 #include <openssl/err.h>
 #include <openssl/x509_vfy.h>
@@ -99,7 +100,8 @@ QSqlError pki_x509::insertSqlData()
 	q.bindValue(4, signer ? signer->getSqlItemId() : QVariant());
 	q.bindValue(5, (int)isCA());
 	q.bindValue(6, i2d_b64());
-	q.exec();
+	if (!q.exec())
+		return q.lastError();
 
 	resetX509ReqCount();
 
@@ -113,8 +115,9 @@ QSqlError pki_x509::insertSqlData()
 	q.bindValue(2, crlExpire.toPlain());
 	q.bindValue(3, crlDays);
 	q.exec();
-	if (fromDataRevList.size() > 0)
-		fromDataRevList.sqlUpdate(sqlItemId);
+	if (fromDataRevList.size() > 0 && !fromDataRevList.sqlUpdate(sqlItemId))
+		return QSqlError(tr("Failed to store certificate revocations"),
+				QString(), QSqlError::UnknownError);
 	return q.lastError();
 }
 
@@ -532,7 +535,7 @@ pk11_attlist pki_x509::objectAttributes()
 	return attrs;
 }
 
-void pki_x509::deleteFromToken(const slotid &slot)
+bool pki_x509::deleteFromToken(const slotid &slot)
 {
 	pkcs11 p11;
 	p11.startSession(slot, true);
@@ -540,18 +543,21 @@ void pki_x509::deleteFromToken(const slotid &slot)
 	pk11_attlist atts = objectAttributes();
 	QList<CK_OBJECT_HANDLE> objs = p11.objectList(atts);
 	if (!objs.count())
-		return;
+		return false;
 
-	tkInfo ti = p11.tokenInfo();
-	if (!XCA_YESNO(tr("Delete the certificate '%1' from the token '%2 (#%3)'?").
-		arg(getIntName()).arg(ti.label()).arg(ti.serial())))
-	{
-		return;
-	}
+	const tkInfo ti = p11.tokenInfo();
+	const QString entry = getIntName().simplified();
+	const QString question = tr(
+		"Delete all matching copies of this certificate from token '%1'?\n\n"
+		"Selected entry\n%2\n\n"
+		"This action may be irreversible.")
+		.arg(ti.displayName(), entry.isEmpty() ? tr("Unnamed certificate") : entry);
+	if (!XCA_CONFIRM_TOKEN_DELETION(question))
+		return false;
 	if (!p11.tokenLoginForModification())
-		return;
+		return false;
 
-	p11.deleteObjects(objs);
+	return p11.deleteObjects(objs) > 0;
 }
 
 int pki_x509::renameOnToken(const slotid &slot, const QString &name)
@@ -667,19 +673,30 @@ bool pki_x509::hasExtension(int nid) const
 
 void pki_x509::sign(pki_key *signkey, const digest &digest)
 {
-	EVP_PKEY *tkey;
 	if (!signkey) {
 		my_error(tr("There is no key for signing !"));
 	}
+	EVP_PKEY *publicKey = signkey->getPubKey();
+	if (!publicKey)
+		throw errorEx(tr("Invalid public key"));
 	if (!signkey->supportsSigning())
 		throw errorEx(tr("The key '%1' is a key encapsulation key (ML-KEM) "
 			"and cannot be used for signing.").arg(signkey->getIntName()));
-	tkey = signkey->decryptKey();
+	std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> tkey(
+		signkey->decryptKey(), EVP_PKEY_free);
 	pki_openssl_error();
-	X509_sign(cert, tkey, signkey->signingDigest(digest.MD()));
+	// Releasing a token key may clear the OpenSSL error queue.
+	if (!tkey || X509_sign(cert, tkey.get(), signkey->signingDigest(digest.MD())) <= 0) {
+		pki_openssl_error();
+		throw errorEx(tr("Failed to sign the certificate"));
+	}
 	pki_openssl_error();
-	EVP_PKEY_free(tkey);
-	pki_openssl_error();
+	// A provider can report success even when it signed with a different key.
+	if (X509_verify(cert, publicKey) != 1) {
+		const QString message = tr("Failed to verify the certificate signature");
+		openssl_error_msg(message);
+		throw errorEx(message);
+	}
 }
 
 void pki_x509::writeDefault(const QString &dirname) const

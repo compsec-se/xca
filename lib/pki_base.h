@@ -170,7 +170,8 @@ class pki_base : public QObject
 
 		/* Token handling */
 		virtual void deleteFromToken();
-		virtual void deleteFromToken(const slotid &);
+		// True if the provider accepted deletion of at least one object.
+		virtual bool deleteFromToken(const slotid &);
 		virtual int renameOnToken(const slotid &, const QString &);
 
 		/* Import / Export management */

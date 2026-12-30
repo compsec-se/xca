@@ -141,7 +141,7 @@ void pki_pkcs12::writePKCS12(XFile &file, encAlgo &encAlgo) const
 		   "in the PKCS#12 file:\n%2")
 			.arg(cert->getIntName()).arg(nativeSeparator(file.fileName())));
 
-	if (PwDialogCore::execute(&p, &pass, true) != 1)
+	if (PwDialogCore::executeExport(&p, &pass) != 1)
 		return;
 
 	STACK_OF(X509) *certstack = sk_X509_new_null();

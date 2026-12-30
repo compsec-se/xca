@@ -64,13 +64,14 @@ static Passwd acquire_password(QString source)
 	} else if (source.startsWith("env:")) {
 		pass = getenv(source.mid(4).toLocal8Bit());
 	} else if (source.startsWith("fd:")) {
-		int fd = source.mid(3).toInt();
+		bool ok;
+		int fd = source.mid(3).toInt(&ok);
 		QFile f;
-		if (!f.open(fd, QIODevice::ReadOnly))
-			console_write(stdout, QString("Failed to open fd:%1 for reading\n")
-				.arg(fd).toUtf8());
-		else
-			pass = f.readLine(128).trimmed();
+		if (!ok || fd < 0 || !f.open(fd, QIODevice::ReadOnly))
+			throw errorEx(QObject::tr("Failed to open the password file descriptor"));
+		pass = f.readLine(128).trimmed();
+		if (f.error() != QFileDevice::NoError)
+			throw errorEx(QObject::tr("Failed to read the password file descriptor"));
 	}
 	return pass;
 }
@@ -86,7 +87,7 @@ template <class T> static T *lookup_item(const QString &needle)
 {
 	bool ok;
 	qulonglong id = needle.toULongLong(&ok);
-	T *pki = ok ? Store.lookupPki<T>(QVariant(id)) : NULL;
+	T *pki = ok ? Store.findPki<T>(id) : nullptr;
 	if (pki)
 		return pki;
 	foreach(pki_base *p, Store.getAll<pki_base>()) {
@@ -97,6 +98,35 @@ template <class T> static T *lookup_item(const QString &needle)
 	return NULL;
 }
 
+// Issuance can change the database before the PEM file is written. Keep
+// recovery information even if a later command fails or opening the file throws.
+struct PendingPemExport {
+	struct CreatedItem {
+		const db_base *model;
+		const pki_base *item;
+	};
+	QList<CreatedItem> items;
+
+	void complete()
+	{
+		for (const auto &entry : items)
+			entry.model->createSuccess(entry.item);
+		items.clear();
+	}
+
+	~PendingPemExport()
+	{
+		for (const auto &entry : items) {
+			XCA_WARN(QObject::tr("PEM file export incomplete. %1 may already be "
+				"stored in the database as item %2. Check the item before "
+				"signing again. To export it, use --select=%2 and "
+				"--pem-file with a new path.")
+				.arg(entry.item->getTypeString(),
+					entry.item->getSqlItemId().toString()));
+		}
+	}
+};
+
 int read_cmdline(int argc, char *argv[], bool console_only,
 			pki_multi **_cmdline_items)
 {
@@ -105,6 +135,16 @@ int read_cmdline(int argc, char *argv[], bool console_only,
 	if (argc > 0)
 		xca_name = argv[0];
 	arguments cmd_opts(argc, argv);
+	ConsoleOutput output(console_only && cmd_opts.has("pem") &&
+			     !cmd_opts.has("pem-file"));
+	struct PendingPassword {
+		bool deferToGui = false;
+		~PendingPassword()
+		{
+			if (!deferToGui)
+				PwDialogCore::cmdline_passwd.cleanse();
+		}
+	} pending;
 	PwDialogCore::cmdline_passwd = acquire_password(cmd_opts["password"]);
 	Passwd sqlpw = acquire_password(cmd_opts["sqlpass"]);
 
@@ -112,8 +152,8 @@ int read_cmdline(int argc, char *argv[], bool console_only,
 		QString all = cmd_opts["verbose"];
 		debug_info::set_debug(all.isEmpty() ? QString("all") : all);
 	}
-	if (console_only)
-		database_model::open_without_password = true;
+	QScopedValueRollback<bool> restoreOpenMode(database_model::open_without_password,
+						 console_only);
 
 	if (cmd_opts.has("no-native-dialogs"))
 		QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs, true);
@@ -126,6 +166,10 @@ int read_cmdline(int argc, char *argv[], bool console_only,
 	foreach(QString file, cmd_opts.getFiles()) {
 		qDebug() << "Probe" << file;
 		cmdline_items->probeAnything(file);
+		if (console_only && cmdline_items->isIncomplete()) {
+			XCA_ERROR(QObject::tr("Failed to load all items from '%1'").arg(file));
+			return EXIT_FAILURE;
+		}
 	}
 	QStringList names = cmd_opts["import-names"].split(";");
 	foreach(pki_base *pki, cmdline_items->get()) {
@@ -136,8 +180,13 @@ int read_cmdline(int argc, char *argv[], bool console_only,
 			pki->setIntName(name);
 	}
 	if (cmdline_items->failed_files.size() > 0) {
-		XCA_WARN(QString("Failed to import from '%1'")
-			.arg(cmdline_items->failed_files.join("' '")));
+		QString msg = QObject::tr("Failed to import from '%1'")
+			.arg(cmdline_items->failed_files.join("' '"));
+		if (console_only) {
+			XCA_ERROR(msg);
+			return EXIT_FAILURE;
+		}
+		XCA_WARN(msg);
 	}
 	if (cmd_opts.needDb() && !Database.isOpen()) {
 		/* We need a database for the following operations
@@ -203,14 +252,14 @@ int read_cmdline(int argc, char *argv[], bool console_only,
 	if (cmd_opts.has("keygen")) {
 		keyjob task(cmd_opts["keygen"]);
 		if (!task.isValid()) {
-			Database.close();
 			throw errorEx(QObject::tr("Unknown key type %1")
 					.arg(cmd_opts["keygen"]));
 		}
 		db_key *keys = Database.model<db_key>();
 		pki_key *pki = keys->newKey(task, cmd_opts["name"]);
-		if (pki)
-			cmdline_items->append_item(pki);
+		if (!pki)
+			return EXIT_FAILURE;
+		cmdline_items->append_item(pki);
 	}
 	if (cmd_opts.has("issuers")) {
 		QStringList out;
@@ -228,6 +277,8 @@ int read_cmdline(int argc, char *argv[], bool console_only,
 		}
 		console_write(stdout, out.join("\n").toUtf8() + '\n');
 	}
+	const bool deferNotice = console_only && cmd_opts.has("pem-file");
+	PendingPemExport pendingExport;
 	if (cmd_opts.has("crlgen")) {
 		db_crl *crls = Database.model<db_crl>();
 		db_x509 *certs = Database.model<db_x509>();
@@ -243,14 +294,17 @@ int read_cmdline(int argc, char *argv[], bool console_only,
 			}
 		}
 		if (!issuer) {
-			XCA_ERROR(QString("Issuer '%1' not found")
+			XCA_ERROR(QObject::tr("Issuer '%1' not found")
 					.arg(cmd_opts["crlgen"]));
-		} else {
-			crljob task(issuer);
-			pki_crl *crl = crls->newCrl(task, cmd_opts["name"]);
-			if (crl)
-				cmdline_items->append_item(crl);
+			return EXIT_FAILURE;
 		}
+		crljob task(issuer);
+		pki_crl *crl = crls->newCrl(task, cmd_opts["name"], !deferNotice);
+		if (!crl)
+			return EXIT_FAILURE;
+		if (deferNotice)
+			pendingExport.items.append({crls, crl});
+		cmdline_items->append_item(crl);
 	}
 	if (cmd_opts.has("revoke") || cmd_opts.has("unrevoke")) {
 		bool revoke = cmd_opts.has("revoke");
@@ -261,9 +315,11 @@ int read_cmdline(int argc, char *argv[], bool console_only,
 		if (!cert) {
 			XCA_ERROR(QObject::tr("Certificate '%1' not found")
 					.arg(what));
+			return EXIT_FAILURE;
 		} else if (!signer) {
 			XCA_ERROR(QObject::tr("Certificate '%1' has no issuer")
 					.arg(cert->getIntName()));
+			return EXIT_FAILURE;
 		} else if (revoke) {
 			QString reason = cmd_opts["reason"];
 			x509rev rev;
@@ -272,7 +328,6 @@ int read_cmdline(int argc, char *argv[], bool console_only,
 			rev.setDate(a1time());
 			if (!reason.isEmpty()) {
 				if (!x509rev::crlreasons().contains(reason)) {
-					Database.close();
 					throw errorEx(QObject::tr(
 						"Unknown revocation reason '%1'")
 						.arg(reason));
@@ -311,13 +366,16 @@ int read_cmdline(int argc, char *argv[], bool console_only,
 		if (!req) {
 			XCA_ERROR(QObject::tr("Request '%1' not found")
 					.arg(reqid));
+			return EXIT_FAILURE;
 		} else if (!signer) {
 			XCA_ERROR(QObject::tr("Signer '%1' not found")
 					.arg(signerid));
+			return EXIT_FAILURE;
 		} else if (!signer->canSign()) {
 			XCA_ERROR(QObject::tr(
 				"'%1' is not a CA with an associated private key")
 				.arg(signer->getIntName()));
+			return EXIT_FAILURE;
 		} else {
 			signjob task(req, signer);
 			QString hash = cmd_opts["hash"];
@@ -331,7 +389,6 @@ int read_cmdline(int argc, char *argv[], bool console_only,
 			if (!hash.isEmpty()) {
 				task.hashAlgo = digest(hash);
 				if (task.hashAlgo.name().isEmpty()) {
-					Database.close();
 					throw errorEx(QObject::tr(
 						"Unknown hash algorithm '%1'")
 						.arg(hash));
@@ -341,7 +398,6 @@ int read_cmdline(int argc, char *argv[], bool console_only,
 				bool ok;
 				int d = days.toInt(&ok);
 				if (!ok || d < 1) {
-					Database.close();
 					throw errorEx(QObject::tr(
 						"Invalid value for 'days': '%1'")
 						.arg(days));
@@ -349,19 +405,25 @@ int read_cmdline(int argc, char *argv[], bool console_only,
 				task.notAfterDays = d;
 			}
 			task.copyReqExt = cmd_opts.has("copy-req-ext");
-			pki_x509 *cert = certs->newCert(task, cmd_opts["name"]);
-			if (cert)
-				cmdline_items->append_item(cert);
+			pki_x509 *cert = certs->newCert(task, cmd_opts["name"], !deferNotice);
+			if (!cert)
+				return EXIT_FAILURE;
+			if (deferNotice)
+				pendingExport.items.append({certs, cert});
+			cmdline_items->append_item(cert);
 		}
 	}
-	if (!cmd_opts["select"].isEmpty()) {
+	if (cmd_opts.has("select")) {
 		foreach(QString item, cmd_opts["select"].split(",")) {
 			bool ok;
 			qDebug() << "Select" << item;
 			qulonglong id = item.toULongLong(&ok);
-			pki_base *pki = Store.lookupPki<pki_base>(QVariant(id));
-			if (pki)
-				cmdline_items->append_item(pki);
+			pki_base *pki = ok ? Store.findPki<pki_base>(id) : nullptr;
+			if (!pki) {
+				XCA_ERROR(QObject::tr("Item ID '%1' not found").arg(item));
+				return EXIT_FAILURE;
+			}
+			cmdline_items->append_item(pki);
 		}
 	}
 
@@ -378,9 +440,15 @@ int read_cmdline(int argc, char *argv[], bool console_only,
 			pki->print(bba, pki_base::print_coloured);
 		if (cmd_opts.has("text"))
 			pki->print(bba, pki_base::print_openssl_txt);
-		if (cmd_opts.has("pem-file"))
+		if (cmd_opts.has("pem-file")) {
+			const int before = bbafile.size();
 			pki->print(bbafile, pki_base::print_pem);
-		else if (cmd_opts.has("pem"))
+			if (bbafile.size() == before &&
+			    (pki->getType() == x509 || pki->getType() == revocation)) {
+				XCA_ERROR(QObject::tr("Failed to encode PEM data"));
+				return EXIT_FAILURE;
+			}
+		} else if (cmd_opts.has("pem"))
 			pki->print(bba, pki_base::print_pem);
 	}
 	if (bba.size() > 0)
@@ -390,17 +458,24 @@ int read_cmdline(int argc, char *argv[], bool console_only,
 	{
 		QString filename = cmd_opts["pem-file"];
 		XFile f(filename);
-		if (f.open_write())
-			f.write(bbafile);
-		else
+		if (!f.open_write() || f.write(bbafile) != bbafile.size() || !f.flush()) {
 			XCA_ERROR(QObject::tr("Failed to write PEM data to '%1'")
 					.arg(filename));
+			return EXIT_FAILURE;
+		}
 		f.close();
+		if (f.error() != QFileDevice::NoError) {
+			XCA_ERROR(QObject::tr("Failed to close PEM file '%1'").arg(filename));
+			return EXIT_FAILURE;
+		}
+		pendingExport.complete();
 	}
 	if (cmd_opts.has("import")) {
 		Database.insert(cmdline_items);
 		*_cmdline_items = nullptr;
 	}
+	// GUI startup may open the default database after argument processing.
+	pending.deferToGui = !console_only && !Database.isOpen();
 	return EXIT_SUCCESS;
 }
 

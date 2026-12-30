@@ -16,19 +16,36 @@
 
 PwDialogUI_i *PwDialogCore::pwdialog;
 Passwd PwDialogCore::cmdline_passwd;
+const Passwd *PwDialogCore::exportPassword;
 
-enum open_result PwDialogCore::execute(pass_info *p, Passwd *passwd,
+enum open_result PwDialogCore::executeDatabase(pass_info *p, Passwd *passwd,
 					bool write, bool abort)
 {
+	// Only database operations may claim the one-shot --password value.
 	if (!cmdline_passwd.isEmpty()) {
 		*passwd = cmdline_passwd;
 		cmdline_passwd.cleanse();
 		return pw_ok;
 	}
+	return execute(p, passwd, write, abort);
+}
+
+enum open_result PwDialogCore::executeExport(pass_info *p, Passwd *passwd)
+{
+	if (exportPassword && !exportPassword->isEmpty()) {
+		*passwd = *exportPassword;
+		return pw_ok;
+	}
+	return execute(p, passwd, true);
+}
+
+enum open_result PwDialogCore::execute(pass_info *p, Passwd *passwd,
+					bool write, bool abort)
+{
 	if (pwdialog)
 		return pwdialog->execute(p, passwd, write, abort);
 #if !defined(Q_OS_WIN32)
-	console_write(stdout, QString(COL_CYAN "%1\n" COL_LRED "%2:" COL_RESET)
+	console_write(stderr, QString(COL_CYAN "%1\n" COL_LRED "%2:" COL_RESET)
 				.arg(p->getDescription())
 				.arg(QObject::tr("Password")).toUtf8());
 	*passwd = readPass();
@@ -44,7 +61,7 @@ int PwDialogCore::pwCallback(char *buf, int size, int rwflag, void *userdata)
 	enum open_result result;
 	pass_info *p = static_cast<pass_info *>(userdata);
 
-	result = execute(p, &passwd, rwflag, false);
+	result = rwflag ? executeExport(p, &passwd) : execute(p, &passwd);
 
 	size = MIN(size, passwd.size());
 	memcpy(buf, passwd.constData(), size);

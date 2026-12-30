@@ -16,6 +16,7 @@
 #include <openssl/evp.h>
 #include "pki_base.h"
 #include "builtin_curves.h"
+#include "ykcs11_policy.h"
 
 #define PEM_STRING_OPENSSH_KEY "OPENSSH PRIVATE KEY"
 #define DEFAULT_KEY_LENGTH 2048
@@ -237,6 +238,7 @@ class keyjob
 	int size;
 	int ec_nid;
 	slotid slot;
+	Ykcs11GenerationPolicy policy;
 	keyjob() {
 		size = DEFAULT_KEY_LENGTH;
 		ktype = keytype::byName("RSA");

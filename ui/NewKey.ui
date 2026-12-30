@@ -202,6 +202,45 @@
      </layout>
     </widget>
    </item>
+  <item>
+   <widget class="QGroupBox" name="policyGroup">
+    <property name="title">
+     <string>YubiKey PIV policies</string>
+    </property>
+    <layout class="QGridLayout" name="policyLayout">
+     <item row="0" column="0">
+      <widget class="QLabel" name="pinPolicyLabel">
+       <property name="text">
+        <string>PIN policy</string>
+       </property>
+      </widget>
+     </item>
+     <item row="0" column="1">
+      <widget class="QComboBox" name="pinPolicy"/>
+     </item>
+     <item row="1" column="0">
+      <widget class="QLabel" name="touchPolicyLabel">
+       <property name="text">
+        <string>Touch policy</string>
+       </property>
+      </widget>
+     </item>
+     <item row="1" column="1">
+      <widget class="QComboBox" name="touchPolicy"/>
+     </item>
+     <item row="2" column="0" colspan="2">
+      <widget class="QLabel" name="policyNote">
+       <property name="text">
+        <string>These policies are requested when the key is generated. Choose the PIV slot after this dialog. Device default depends on that slot. XCA does not verify the resulting policy.</string>
+       </property>
+       <property name="wordWrap">
+        <bool>true</bool>
+       </property>
+      </widget>
+     </item>
+    </layout>
+   </widget>
+  </item>
    <item>
     <widget class="QCheckBox" name="rememberDefault">
      <property name="text">
@@ -239,6 +278,8 @@
   <tabstop>keyType</tabstop>
   <tabstop>keyLength</tabstop>
   <tabstop>curveBox</tabstop>
+  <tabstop>pinPolicy</tabstop>
+  <tabstop>touchPolicy</tabstop>
  </tabstops>
  <resources/>
  <connections>
