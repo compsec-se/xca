@@ -114,6 +114,9 @@ void pkcs11::startYubiHsmSession(const QString &serial)
 {
 	if (serial.isEmpty())
 		throw errorEx(QObject::tr("The stored YubiHSM serial number is missing."));
+	// An all-zero serial can mean that device information was unavailable.
+	if (serial.count(QChar('0')) == serial.size())
+		throw errorEx(QObject::tr("The stored YubiHSM serial number is unavailable."));
 
 	auto matches = [&serial](const tkInfo &info) {
 		return isYubiHsm(info.manufacturerID(), info.model()) && info.serial() == serial;

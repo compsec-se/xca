@@ -17,6 +17,7 @@ class StoredKey : public pki_scard
 public:
 	StoredKey() : pki_scard("Mock signing key") {}
 	void setStoredId(const QString &hex) { object_id = hex; }
+	void setStoredSerial(const QString &serial) { card_serial = serial; }
 	void clearSerial() { card_serial.clear(); }
 };
 
@@ -337,6 +338,37 @@ private slots:
 		QCOMPARE(trace.privateQueries, 0);
 		QCOMPARE(trace.signInit, 0);
 		QVERIFY(result.rejected && !result.acquired);
+	}
+
+	void placeholderSerial_data()
+	{
+		QTest::addColumn<bool>("ec");
+		QTest::addColumn<bool>("otherSlot");
+		QTest::newRow("rsa-same-slot") << false << false;
+		QTest::newRow("rsa-other-slot") << false << true;
+		QTest::newRow("ec-same-slot") << true << false;
+		QTest::newRow("ec-other-slot") << true << true;
+	}
+	void placeholderSerial()
+	{
+		QFETCH(bool, ec);
+		QFETCH(bool, otherSlot);
+		StoredKey card;
+		prepare(card, ec);
+		card.setStoredSerial("00000000");
+		const CK_SLOT_ID selected = otherSlot ? spare : primary;
+		device.readers = {selected};
+		device.serialOverrides[selected] = "00000000";
+		const auto result = request(card);
+		QVERIFY(result.rejected && !result.acquired && !result.verified);
+		QCOMPARE(trace.opens, 0);
+		QCOMPARE(trace.prompts, 0);
+		QCOMPARE(trace.logins, 0);
+		QCOMPARE(trace.questions, 0);
+		QCOMPARE(trace.publicQueries, 0);
+		QCOMPARE(trace.privateQueries, 0);
+		QCOMPARE(trace.signInit, 0);
+		QCOMPARE(trace.signs, 0);
 	}
 
 	void storedId_data()
