@@ -1,6 +1,6 @@
 # XCA · PKCS#11 review queue
 
-**Twenty-one code branches are published on the fork. Only P1a has an upstream PR.** This branch tracks work on [compsec-se/xca](https://github.com/compsec-se/xca) for [chris2511/xca](https://github.com/chris2511/xca). [Six additional code branches](LOCAL-WORK.md) retain local-only refs. Keep this documentation branch separate from upstream submissions.
+**Twenty-one code branches are published on the fork. Only P1a has an upstream PR.** This branch tracks work on [compsec-se/xca](https://github.com/compsec-se/xca) for [chris2511/xca](https://github.com/chris2511/xca). [Seven additional code branches](LOCAL-WORK.md) retain local-only refs, including H2.1. Keep this documentation branch separate from upstream submissions.
 
 [Verification](VERIFICATION.md) · [Preparing a submission](SUBMISSION.md) · [Commit registry](queue.json) · [Check live status](Check-Queue.ps1)
 
@@ -59,7 +59,7 @@ main
 - **C1 → C2 → C3.1 → C3.2 → C3.4 → C3.3 → C4** is the CLI and issuance development stack. C3.2 and C3.4 have no separate fork refs; their commits are reachable through C3.3 and C4. C4 also includes its test-only regression base. Extract each reviewable change rather than submitting a stacked branch tip.
 - **C1 → P3a → P3a.1** covers context authentication for signing and decryption. **P3b.1** branches from P3a and carries YKCS11 generation policy attributes. The separate P3b.2 GUI branch remains local.
 - **P1b.2 → P5 search cleanup → P5a** provides read-only destination observation. The separate P5b GUI branch remains local. Recheck selector overlap with [#718](https://github.com/chris2511/xca/pull/718) before any upstream submission.
-- **S1** stands on the old upstream base. **S2a** includes an equivalent C3 certificate-signing prerequisite, **S2b** includes an equivalent C3.1 CRL prerequisite, and **S2c** includes an equivalent S1 prerequisite on the newer upstream main. These are separate topic branches, not one linear stack. [Local review](LOCAL-WORK.md) tracks H2 and H3; neither has a fork ref.
+- **S1** stands on the old upstream base. **S2a** includes an equivalent C3 certificate-signing prerequisite, **S2b** includes an equivalent C3.1 CRL prerequisite, and **S2c** includes an equivalent S1 prerequisite on the newer upstream main. These are separate topic branches, not one linear stack. [Local review](LOCAL-WORK.md) tracks H2, H3 and H2.1; none has a fork ref.
 
 ## Key destination preview
 

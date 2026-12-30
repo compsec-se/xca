@@ -60,7 +60,7 @@ Twelve runs passed Windows Qt 5.15.2 and both Ubuntu jobs. Their overall `failur
 
 ## Additional local verification
 
-The results below came from separate Windows x64 checkouts using synthetic inputs and disposable databases. Several corresponding branches now have the pinned fork runs above; P3b.2, P5b and H2/H3 retain local-only refs. Integrated checkouts are not submission branches.
+The results below came from separate Windows x64 checkouts using synthetic inputs and disposable databases. Several corresponding branches now have the pinned fork runs above; P3b.2, P5b and H2/H3/H2.1 retain local-only refs. Integrated checkouts are not submission branches.
 
 | Work | Local result |
 | --- | --- |
@@ -72,6 +72,7 @@ The results below came from separate Windows x64 checkouts using synthetic input
 | P3a.1 | Standalone Windows build passed 11/11 CTest targets (ten console and one GUI) at `90dfbc89`. The mock covers consecutive decryptions, OpenSSL's RSA private-decrypt callback, ordinary and missing attributes, cancellation, rejected authentication, malformed attributes, the protected path and database-password isolation. No physical-token or complete GUI/CLI flow. |
 | P3b.2 | Targeted synthetic GUI test passed 1/1; full standalone CTest passed 12/12 targets (eleven console and one GUI) at `0378a63a`. The dialog test checks provider and firmware gates, defaults, switching and no session/login/generation while open. Detached combined checkout at `75107861` passed 16/16 targets (fifteen console and one GUI), including context authentication, generation policy and issuance. No physical-token or effective-policy verification. |
 | H2 and H3 | The 68 frozen HSM mock cases and their call traces passed on H3 and the detached combined build. Local console and GUI CTest targets passed. The model also exercised synthetic certificate issuance and CRL signing. No physical HSM result is claimed. |
+| H2.1 | Local topic `608f96ce` passed 7/7 predecessor CTest targets and four new placeholder-serial cases. H3 replay `72528b05` passed 8/8 CTest, the original 68 HSM cases with unchanged traces, four new serial cases, and 94/94 extra probes. Its model retained the same 44 known failures with no regressions. Current-main integration `35bad1c0` passed 17/17 CTest including GUI, 94/94 probes and 78/78 model outcomes. The detailed report and replay script remain local to the development workspace. No physical device or fork run. |
 
 The cross-database checks do not establish crash recovery, power-loss behavior, concurrent issuance or physical-token signing. No raw database, key, credential or device log is included in this branch.
 

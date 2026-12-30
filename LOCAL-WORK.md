@@ -2,7 +2,7 @@
 
 [Published branch queue](README.md) · [Submission guide](SUBMISSION.md) · [Verification](VERIFICATION.md)
 
-Snapshot of 30 December 2026. The six code branches below have **local refs only**. The other twenty-one code branches are on the [published queue](README.md) and pinned in `queue.json`. C3.2 and C3.4 are ancestors of the published C3.3 tip, but neither has its own fork ref. No branch in this file has an upstream PR. Review each direct parent and test history when planning individual submissions.
+Snapshot of 30 December 2026. The seven code branches below have **local refs only**. The other twenty-one code branches are on the [published queue](README.md) and pinned in `queue.json`. C3.2 and C3.4 are ancestors of the published C3.3 tip, but neither has its own fork ref. No branch in this file has an upstream PR. Review each direct parent and test history when planning individual submissions.
 
 | Change | Local branch tip | Direct parent | Required context | Submission draft |
 | --- | --- | --- | --- | --- |
@@ -11,8 +11,9 @@ Snapshot of 30 December 2026. The six code branches below have **local refs only
 | P3b.2 · Select YKCS11 generation policies in GUI | `feat/ykcs11-generation-policy-ui` `0378a63a` | Integrated P3a.1 `2c5419d5` | P3b.1 backend and P1b.1 occupied-slot guard are also in the local stack; extract GUI diff for submission | [Draft](drafts/P3b.2.md) |
 | H2 · Authenticate before looking up an HSM signing key | `fix/authenticate-hsm-before-lookup` `2c10bc6f` | H2 test baseline `1dcc7dfb` | Retain a scoped authenticated session through key lookup and signing | Pending |
 | H3 · Verify the private HSM signing key | `fix/verify-hsm-private-key` `27e34fee` | H3 test baseline `bafa9b5f` | Includes H2; validate the returned private key against the selected public key | Pending |
+| H2.1 · Reject an unavailable stored HSM serial | `fix/reject-placeholder-hsm-serial` `608f96ce` | H2 `2c10bc6f` | Four frozen zero-serial cases; H3 and current-main integration replays | Pending |
 
-P3b.2 passed its standalone suite, and the detached combined checkout at `75107861` passed all 16 CTest targets. H2/H3 passed their frozen 68-case mock matrix and full local CTest targets on the combined build. No physical HSM result is claimed. Do not treat either stack as one upstream PR.
+P3b.2 passed its standalone suite, and the detached combined checkout at `75107861` passed all 16 CTest targets. H2/H3 passed their frozen 68-case mock matrix. H2.1 added four zero-serial cases without changing the prior 68 results; the full current-main integration passed 17/17 CTest targets, 94/94 extra probes and 78/78 model outcomes. No physical HSM result is claimed. Do not treat either stack as one upstream PR.
 
 ## P5 implementation and original regression baseline
 
@@ -33,9 +34,10 @@ The [P5 analysis](analysis/P5.md) records local `test/pkcs11-destination-visibil
 - P3a.1 passed 11/11 standalone CTest targets (ten console and one GUI). Its mock covers per-operation decryption authentication and the OpenSSL callback. An attribute read error now stops decryption; this is an intentional fail-closed compatibility boundary.
 - P3b.2 passed its targeted GUI mock 1/1, all 12 standalone CTest targets (eleven console and one GUI), and all 16 detached combined targets (fifteen console and one GUI). The combined suite includes context authentication, generation policy and issuance. No physical-token or effective-policy result is claimed.
 - P5's test-only branch passed the parent 8/8 CTest baseline, then produced the expected red result: 7/8 targets and 60 passing/10 failing Qt cases. The failures do not yet exercise all preview assertions and do not establish read-only session behavior or absence of random-generator calls.
+- H2.1 `608f96ce` passed 7/7 predecessor CTest targets on its topic branch. Its H3 replay passed 8/8 targets, 68/68 original traces, four new serial cases and 94/94 extra probes; the 44 earlier model failures were unchanged. The full current-main replay passed 17/17 CTest targets including GUI, 94/94 extra probes and 78/78 model outcomes. A detailed report and replay script remain local to the development workspace.
 
 These are local results, distinct from the pinned fork CI runs on the [published queue](README.md). The integration checkouts combine several development changes and are evidence only. They are not candidates to push or submit as a single PR. Before any further fork publication, confirm the current upstream base and review each branch's actual diff. Keep raw logs, disposable databases, downloaded packages, internal network details and identifying token data out of this public documentation branch.
 
 ## Remaining work
 
-Additional CLI follow-ups remain under private review. P3a, P3a.1 and P3b.1 need controlled real-token checks before hardware claims. P3b.2 includes the disabled remembered-default checkbox fix, occupied-slot guard and P3a.1 decryption prerequisite before offering PIN Always. Provider-reported readback and effective hardware behavior remain separate follow-ups. P1b.2 and D2.2 require reconciliation with [upstream #718](https://github.com/chris2511/xca/pull/718). H2 and H3 have mock evidence only; physical HSM use and the four remaining stored-zero-serial identity cases require separate work.
+Additional CLI follow-ups remain under private review. P3a, P3a.1 and P3b.1 need controlled real-token checks before hardware claims. P3b.2 includes the disabled remembered-default checkbox fix, occupied-slot guard and P3a.1 decryption prerequisite before offering PIN Always. Provider-reported readback and effective hardware behavior remain separate follow-ups. P1b.2 and D2.2 require reconciliation with [upstream #718](https://github.com/chris2511/xca/pull/718). H2, H3 and H2.1 have mock evidence only. H2.1 resolves the four stored-zero-serial identity cases in the current-main integration; physical HSM use remains separate work.
