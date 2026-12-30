@@ -111,6 +111,9 @@ void pki_x509req::createReq(pki_key *key, const x509name &dn,
 		my_error(tr("Signing key not valid (public key)"));
 		return;
 	}
+	EVP_PKEY *publicKey = key->getPubKey();
+	if (!publicKey)
+		throw errorEx(tr("Invalid public key"));
 	if (!key->supportsSigning()) {
 		my_error(tr("The key '%1' is a key encapsulation key (ML-KEM) "
 			"and cannot be used for signing.").arg(key->getIntName()));
@@ -118,7 +121,10 @@ void pki_x509req::createReq(pki_key *key, const x509name &dn,
 	}
 
 	X509_REQ_set_version(request, 0L);
-	X509_REQ_set_pubkey(request, key->getPubKey());
+	if (X509_REQ_set_pubkey(request, publicKey) != 1) {
+		pki_openssl_error();
+		throw errorEx(tr("Invalid public key"));
+	}
 	setSubject(dn);
 	pki_openssl_error();
 
@@ -145,6 +151,12 @@ void pki_x509req::createReq(pki_key *key, const x509name &dn,
 		throw errorEx(tr("Failed to sign the certificate request"));
 	}
 	pki_openssl_error();
+	// The signature must match the public key placed in the request.
+	if (X509_REQ_verify(request, publicKey) != 1) {
+		const QString message = tr("Failed to verify the certificate request signature");
+		openssl_error_msg(message);
+		throw errorEx(message);
+	}
 }
 
 QString pki_x509req::getMsg(msg_type msg, int n) const

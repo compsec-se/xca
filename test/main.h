@@ -52,6 +52,7 @@ class test_main: public QObject
 	void certificateSigning();
 	void compareKeys();
 	void csrSigning();
+	void csrSignatureMismatch();
 
   public:
 	template <class T> static T *findWindow(const QString &name)
