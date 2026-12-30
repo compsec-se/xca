@@ -62,6 +62,7 @@ struct Device {
 	bool hidePublic = true, strictFilters = true, ec = false;
 	CK_SESSION_HANDLE next = 100;
 	QList<CK_SLOT_ID> readers{primary};
+	QMap<CK_SLOT_ID, QByteArray> serialOverrides;
 	QMap<CK_SESSION_HANDLE, Session> sessions;
 	QSet<CK_SLOT_ID> loggedIn;
 	Attributes publicAttrs, privateAttrs;
@@ -122,7 +123,9 @@ CK_RV tokenInfo(CK_SLOT_ID slot, CK_TOKEN_INFO *info)
 			QByteArray("Mock vendor") : manufacturer);
 	bool other = (slot == spare && device.fault != Ambiguous) ||
 		device.fault == WrongSerial || (device.fault == Swapped && trace.opens);
-	padded(info->serialNumber, device.fault == MissingSerial ? "" : other ? "00000042" : "00000007");
+	const QByteArray serial = device.serialOverrides.value(slot,
+		device.fault == MissingSerial ? "" : other ? "00000042" : "00000007");
+	padded(info->serialNumber, serial);
 	info->flags = CKF_LOGIN_REQUIRED | CKF_USER_PIN_INITIALIZED | CKF_TOKEN_INITIALIZED;
 	info->ulMinPinLen = 4;
 	info->ulMaxPinLen = 64;
