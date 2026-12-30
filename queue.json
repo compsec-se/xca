@@ -1,8 +1,8 @@
 {
-  "reviewedOn": "2026-12-24",
+  "reviewedOn": "2026-12-30",
   "upstream": "chris2511/xca",
   "target": "main",
-  "reviewedMain": "3a012485bbbc583f17bf42ec3f8eec41c6a0a9d3",
+  "reviewedMain": "830d3493bf511a1af941009620e2217ec2c98917",
   "fork": "compsec-se/xca",
   "watch": [
     {
@@ -94,6 +94,138 @@
       "upstreamPr": null,
       "draft": "drafts/P2a.md",
       "run": 51571305163
+    },
+    {
+      "id": "C1",
+      "branch": "fix/scope-database-password",
+      "commit": "7fe6f5652135818cf332ec857f255c0273928fff",
+      "parent": "b7cef332159a3f4c774e7936285ef33ebd4464a8",
+      "dependsOn": "P1a",
+      "upstreamPr": null,
+      "draft": null,
+      "run": 52715154748
+    },
+    {
+      "id": "C2",
+      "branch": "fix/stop-console-token-retries",
+      "commit": "60f23d156d83fcb874cd8ba6a2856e75f5013d32",
+      "parent": "db94dda715384ddfe35969bc4a43431408e8356d",
+      "dependsOn": "C1",
+      "upstreamPr": null,
+      "draft": null,
+      "run": 52715155552
+    },
+    {
+      "id": "C3.1",
+      "branch": "fix/reject-unsigned-crl",
+      "commit": "26c0a86f9e3c06ee54d9678701440e409e3519f7",
+      "parent": "cff7c293a7e0708f8ed84a042eaa32ee3c3e581c",
+      "dependsOn": "C2",
+      "upstreamPr": null,
+      "draft": null,
+      "run": 52715156343
+    },
+    {
+      "id": "C3.3",
+      "branch": "fix/isolate-cli-pem-output",
+      "commit": "d608d628af0e8b1f14e3879b7b654407819e6f44",
+      "parent": "8dcf4120e65908aa341a7d68f870d292ba86bbb1",
+      "dependsOn": "C3.1",
+      "localPrerequisites": ["C3.2", "C3.4"],
+      "upstreamPr": null,
+      "draft": null,
+      "run": 52715154599
+    },
+    {
+      "id": "C4",
+      "branch": "fix/commit-certificate-and-request",
+      "commit": "501ba5219ba42b1f619a148d71d69b8579990de4",
+      "parent": "f4e0677290f18d125e4c7d4ef1cee061c0d2d780",
+      "dependsOn": "C3.3",
+      "upstreamPr": null,
+      "draft": "drafts/C4.md",
+      "run": 52715155481
+    },
+    {
+      "id": "P3a",
+      "branch": "fix/pkcs11-always-authenticate",
+      "commit": "6ea0781b777ccf456d34e216b5dbc47f0a4c13d8",
+      "parent": "7fe6f5652135818cf332ec857f255c0273928fff",
+      "dependsOn": "C1",
+      "upstreamPr": null,
+      "draft": "drafts/P3a.md",
+      "run": 52715154641
+    },
+    {
+      "id": "P3a.1",
+      "branch": "fix/pkcs11-decrypt-context-auth",
+      "commit": "90dfbc895ddde84dc16385e5f003eb20a9f63866",
+      "parent": "6ea0781b777ccf456d34e216b5dbc47f0a4c13d8",
+      "dependsOn": "P3a",
+      "upstreamPr": null,
+      "draft": "drafts/P3a.1.md",
+      "run": 52715154580
+    },
+    {
+      "id": "P3b.1",
+      "branch": "feat/ykcs11-generation-policy-templates",
+      "commit": "bed76199ea0e20dbeaf779e5e454aae3b0eaa408",
+      "parent": "6ea0781b777ccf456d34e216b5dbc47f0a4c13d8",
+      "dependsOn": "P3a",
+      "upstreamPr": null,
+      "draft": "drafts/P3b.1.md",
+      "run": 52715154118
+    },
+    {
+      "id": "P5a",
+      "branch": "feat/observe-pkcs11-destination",
+      "commit": "0103fb6f959430fc26e24220939da980dace4dd6",
+      "parent": "7e9d7532c0e54635d6995014f3b4e542fc85d2e2",
+      "dependsOn": "P1b.2",
+      "localPrerequisites": ["P5 search cleanup"],
+      "upstreamPr": null,
+      "draft": "drafts/P5a.md",
+      "run": 52715156308
+    },
+    {
+      "id": "S1",
+      "branch": "fix/release-csr-signing-key",
+      "commit": "f32496e239c424c385abe43695cd50174dea7cc3",
+      "parent": "3a012485bbbc583f17bf42ec3f8eec41c6a0a9d3",
+      "dependsOn": null,
+      "upstreamPr": null,
+      "draft": null,
+      "run": 52715154129
+    },
+    {
+      "id": "S2a",
+      "branch": "fix/verify-issued-certificate",
+      "commit": "6b0a9748de5462f3f253a0f233edc00580b40c64",
+      "parent": "77a340720ccbe3681191c341636cb6c956b24e85",
+      "dependsOn": "C3.3",
+      "upstreamPr": null,
+      "draft": null,
+      "run": 52715155510
+    },
+    {
+      "id": "S2b",
+      "branch": "fix/verify-signed-crl",
+      "commit": "88467bdca1eeaf0a515f4dc5450b352f2dc3d44a",
+      "parent": "fe3ad25a6693178fe0f9e0fc5adfbaf9e1edff50",
+      "dependsOn": "C3.1",
+      "upstreamPr": null,
+      "draft": null,
+      "run": 52715154883
+    },
+    {
+      "id": "S2c",
+      "branch": "fix/verify-signed-csr",
+      "commit": "0fd3271655a282280146b149798e822f0478e8cb",
+      "parent": "98c39ff254fa83fbcf49229b986a7d873c603d48",
+      "dependsOn": "S1",
+      "upstreamPr": null,
+      "draft": null,
+      "run": 52715155934
     }
   ]
 }

@@ -17,6 +17,8 @@ The script reads public GitHub endpoints without credentials. It reports the cur
 
 The registry records the direct Git parent in `parent`. The `dependsOn` field can be null, a change ID or a list of IDs. The checker returns each direct dependency without a tracked merged PR in `PendingPrerequisites`. Check for equivalent changes that may have landed under a different PR.
 
+The registry now contains 21 published fork branches. Some direct parents are local test commits or equivalent prerequisite replays rather than another published branch tip. A `localPrerequisites` field records unpublished context for C3.3 and P5a; the live checker does not assess that field. Inspect the complete ancestry and the individual change before preparing an upstream submission. Fork publication does not make a stacked branch tip ready to open as a PR.
+
 A pinned branch means its commit matches [queue.json](queue.json). Review the actual diff and any maintainer feedback before proceeding. A merged PR may have been squashed, rebased or revised. A closed PR may have been superseded.
 
 ## Expected review size
@@ -32,6 +34,15 @@ A pinned branch means its commit matches [queue.json](queue.json). Review the ac
 | [P2a](drafts/P2a.md) | 2 commits, 8 files | P1a `0f6fecb7` | 1 commit, 4 files, +398/−4 |
 
 D1 and P1b.1 each reduce to one commit against the reviewed [#756](https://github.com/chris2511/xca/pull/756) merge preview. Replaying only D1 on that preview produced the exact tested tree. P1b.2 needs P1b.1 as well. If [#718](https://github.com/chris2511/xca/pull/718) changes or lands, inspect `pki_scard::select_id()` and rerun the selector tests before using the P1b.2 draft.
+
+### Newly published development stacks
+
+- **C1, C2 and C3.1** have dedicated regression baselines in their ancestry. C3.1 is an intermediate CLI branch whose local status suite intentionally retained failing cases for later fixes. Its first fork workflow reported Test-step failures; review that log and the expected-failure record before judging the branch. **C3.3** includes local-only C3.2 and C3.4 commits in its history. **C4** also includes the C4 test baseline. Separate each production change and its relevant regression tests for review.
+- **P3a** depends on C1 password isolation and P1a's mock infrastructure. **P3a.1** and **P3b.1** branch from P3a for decryption authentication and policy templates respectively. P3b.2 GUI work remains local. Keep provider compatibility and physical policy claims separate from mock results.
+- **P5a** includes the separate search-cleanup commit on P1b.2. P5b GUI work remains local. Reconcile P1b.2 with #718 if the selector changes.
+- **S1** applies to the older main base. **S2a** includes a replay of a C3 certificate-signing prerequisite, **S2b** a replay of C3.1's CRL prerequisite, and **S2c** a replay of S1 on newer main. Compare patch IDs and behavior before replacing any replay with an upstream commit. These are separate branches, not a single linear sequence.
+
+The [verification page](VERIFICATION.md#new-fork-runs) records the first workflow observations. Follow the live pinned run links in [the queue](README.md#changes) because queued jobs and macOS runner cancellations can change the overall conclusion. Do not claim CI success from a local Windows build alone.
 
 ### Isolating the deletion changes
 

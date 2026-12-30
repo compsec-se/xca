@@ -12,4 +12,4 @@ The recording module covers exact binary IDs including leading zeroes, another s
 
 ## Submission notes
 
-The local branch starts at P1b.2. The independent search cleanup commit `7e9d7532` includes the failed-search regression. It calls C_FindObjectsFinal after C_FindObjects fails and keeps the original error. The observation change is `0103fb6f`. Review the cleanup separately and keep the selector UI in P5b. This draft has not been submitted.
+The [fork branch](https://github.com/compsec-se/xca/tree/feat/observe-pkcs11-destination) starts at P1b.2. The independent search cleanup commit `7e9d7532` includes the failed-search regression. It calls C_FindObjectsFinal after C_FindObjects fails and keeps the original error. The observation change is `0103fb6f`. Review the cleanup separately and keep the selector UI in P5b. Check the pinned [fork workflow](https://github.com/compsec-se/xca/actions/runs/52715156308) before submission. This draft has not been submitted upstream.

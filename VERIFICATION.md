@@ -1,6 +1,6 @@
 # Verification notes
 
-[Review queue](README.md) · [D1](drafts/D1.md) · [P1b.1](drafts/P1b.1.md) · [P1b.2](drafts/P1b.2.md) · [D2.1](drafts/D2.1.md) · [D2.2](drafts/D2.2.md) · [P4](drafts/P4.md) · [P2a](drafts/P2a.md)
+[Review queue](README.md) · [Local-only branches](LOCAL-WORK.md) · [D1](drafts/D1.md) · [P1b.1](drafts/P1b.1.md) · [P1b.2](drafts/P1b.2.md) · [D2.1](drafts/D2.1.md) · [D2.2](drafts/D2.2.md) · [P4](drafts/P4.md) · [P2a](drafts/P2a.md)
 
 ## Local builds
 
@@ -36,9 +36,31 @@ The workflow runs the console suite. P2a's management prompt test belongs to tha
 
 GitHub cancelled the first macOS jobs on [P4](https://github.com/compsec-se/xca/actions/runs/51571305219/job/159390427492) and [P2a](https://github.com/compsec-se/xca/actions/runs/51571305163/job/159390427487) before any build or test step. The annotations reported insufficient hosted macOS ARM64 capacity. Only those jobs were retried, on the same commits. All six Ubuntu and Windows jobs and their Test steps passed. Neither macOS retry reached a runner. Both workflows ended in failure and macOS remains unverified.
 
-## Newer local-only verification
+## New fork runs
 
-The [local candidates](LOCAL-WORK.md) below have **no fork CI run**. All results came from separate Windows x64 checkouts using synthetic inputs and disposable databases; the integrated checkouts are not submission branches.
+The thirteen branch tips added to the [published queue](README.md#changes) each triggered a pinned CMake workflow on 30 December 2026. **This is a snapshot checked through 17:34 UTC, not a claim that all runs passed.** The pinned GitHub run and commit for each branch are in the queue.
+
+| Change | Overall run at snapshot | Checked job evidence |
+| --- | --- | --- |
+| P3a | Completed: failure | Windows and both Ubuntu jobs passed; macOS cancelled before runner |
+| P3a.1 | Completed: failure | Windows and both Ubuntu jobs passed; macOS cancelled before runner |
+| P3b.1 | Completed: failure | Windows and both Ubuntu jobs passed; macOS cancelled before runner |
+| P5a | Completed: failure | Windows and both Ubuntu jobs passed; macOS cancelled before runner |
+| C1 | Completed: failure | Windows and both Ubuntu jobs passed; macOS cancelled before runner |
+| C2 | Completed: failure | Windows and both Ubuntu jobs passed; macOS cancelled before runner |
+| C3.1 | Completed: failure | Windows and both Ubuntu Test steps failed; macOS cancelled before runner |
+| C3.3 | Completed: failure | Windows and both Ubuntu jobs passed; macOS cancelled before runner |
+| C4 | Completed: failure | Windows and both Ubuntu jobs passed; macOS cancelled before runner |
+| S1 | Completed: failure | Windows and both Ubuntu jobs passed; macOS cancelled before runner |
+| S2a | Completed: failure | Windows and both Ubuntu jobs passed; macOS cancelled before runner |
+| S2b | Completed: failure | Windows and both Ubuntu jobs passed; macOS cancelled before runner |
+| S2c | Completed: failure | Windows and both Ubuntu jobs passed; macOS cancelled before runner |
+
+Twelve runs passed Windows Qt 5.15.2 and both Ubuntu jobs. Their overall `failure` came from the macOS Qt 6.10.1 jobs, cancelled before a runner or test step; GitHub reported unavailable hosted macOS ARM64 capacity. macOS remains unverified. C3.1 is an intermediate branch whose local status suite intentionally retained 27 failing cases for later CLI corrections. Its three fork Test-step failures are consistent with that baseline, but the detailed job logs could not be retrieved through the lab proxy. Do not treat C3.1 as a passing standalone PR candidate or change its test expectations to make the workflow green.
+
+## Additional local verification
+
+The results below came from separate Windows x64 checkouts using synthetic inputs and disposable databases. Several corresponding branches now have the pinned fork runs above; P3b.2, P5b and H2/H3 retain local-only refs. Integrated checkouts are not submission branches.
 
 | Work | Local result |
 | --- | --- |
@@ -49,6 +71,7 @@ The [local candidates](LOCAL-WORK.md) below have **no fork CI run**. All results
 | P3b.1 | Targeted generation-policy mock passed 1/1; full standalone CTest passed 12/12 targets (11 console and one GUI). A detached combined checkout at `35a4c93d` passed 16/16 targets (15 console and one GUI), including context authentication, generation policy and issuance. The mock checks omitted defaults, one-byte private-template values, provider and firmware checks, and errors without a silent retry. No GUI policy controls, readback, complete GUI/CLI flow, or physical-token run. |
 | P3a.1 | Standalone Windows build passed 11/11 CTest targets (ten console and one GUI) at `90dfbc89`. The mock covers consecutive decryptions, OpenSSL's RSA private-decrypt callback, ordinary and missing attributes, cancellation, rejected authentication, malformed attributes, the protected path and database-password isolation. No physical-token or complete GUI/CLI flow. |
 | P3b.2 | Targeted synthetic GUI test passed 1/1; full standalone CTest passed 12/12 targets (eleven console and one GUI) at `0378a63a`. The dialog test checks provider and firmware gates, defaults, switching and no session/login/generation while open. Detached combined checkout at `75107861` passed 16/16 targets (fifteen console and one GUI), including context authentication, generation policy and issuance. No physical-token or effective-policy verification. |
+| H2 and H3 | The 68 frozen HSM mock cases and their call traces passed on H3 and the detached combined build. Local console and GUI CTest targets passed. The model also exercised synthetic certificate issuance and CRL signing. No physical HSM result is claimed. |
 
 The cross-database checks do not establish crash recovery, power-loss behavior, concurrent issuance or physical-token signing. No raw database, key, credential or device log is included in this branch.
 
@@ -124,7 +147,7 @@ Each check explicitly clicked No. The five rows remained visible, and the RSA-30
 | [P5b](drafts/P5b.md) `815990cc` | 8/8 | 86/86 |
 | Integrated `0ed461fc` | 16/16 | 138/138 |
 
-All ten original failures pass in P5b and the integrated build. The integrated version retains the P3 policy check before opening a session. The Windows tests use a recording module for fixed IDs. A disposable SoftHSM 2.7 token also passed the automatic-ID path in P5b, including cancellation, RSA-3072 generation and a CSR verified with XCA and OpenSSL. No physical device was used.
+All ten original failures pass in P5b and the integrated build. P5a has a fork branch and pinned workflow; P5b remains local. The integrated version retains the P3 policy check before opening a session. The Windows tests use a recording module for fixed IDs. A disposable SoftHSM 2.7 token also passed the automatic-ID path in P5b, including cancellation, RSA-3072 generation and a CSR verified with XCA and OpenSSL. No physical device was used.
 
 ### Original test-only results
 
