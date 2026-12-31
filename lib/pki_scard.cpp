@@ -744,13 +744,12 @@ static QString certificateVisibility(const pkcs11::DestinationInfo &info)
 	return lines.join('\n');
 }
 
-pki_scard::KeyDestination pki_scard::select_id(pkcs11 &p11,
+pki_scard::KeyDestination pki_scard::select_id(const pkcs11 &p11,
 					const slotid &slot, const tkInfo &ti) const
 {
 	const auto ids = ti.fixed_ids();
 	if (ids.isEmpty())
-		return { p11.isYubiHsmToken() ? p11.findUniqueHsmId() :
-			p11.findUniqueID(CKO_PUBLIC_KEY), ti, false, {} };
+		return { p11.findUniqueID(CKO_PUBLIC_KEY), ti, false, {} };
 
 	QDialog dialog;
 	Ui::SelectToken ui;
@@ -835,7 +834,9 @@ void pki_scard::generate(const keyjob &task)
 			throw errorEx();
 		p11.getRandom();
 	}
-	const auto destination = select_id(p11, task.slot, ti);
+	const KeyDestination destination = hsm ?
+		KeyDestination{p11.findUniqueHsmId(), ti, false, {}} :
+		select_id(p11, task.slot, ti);
 	if (!hsm)
 		destination.authorize(p11, task.slot);
 	if (destination.fixed)
