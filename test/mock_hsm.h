@@ -51,6 +51,7 @@ struct Trace {
 	int signInit = 0, signs = 0, injected = 0;
 	bool invalid = false, exactIds = true, narrow = true;
 	CK_SLOT_ID loginSlot = 0, signSlot = 0;
+	CK_USER_TYPE loginRole = CKU_USER;
 	CK_SESSION_HANDLE loginSession = 0, publicSession = 0, privateSession = 0, signSession = 0;
 	QSet<CK_ATTRIBUTE_TYPE> publicReads, privateReads, filters;
 	QStringList events;
@@ -58,6 +59,8 @@ struct Trace {
 
 struct Device {
 	Profile profile = Hsm;
+	CK_USER_TYPE expectedRole = CKU_USER;
+	bool expectedRw = false;
 	Fault fault = None;
 	bool hidePublic = true, strictFilters = true, ec = false;
 	CK_SESSION_HANDLE next = 100;
@@ -253,7 +256,8 @@ void installMock(CK_FUNCTION_LIST *f)
 	f->C_GetTokenInfo = tokenInfo;
 	f->C_OpenSession = [](CK_SLOT_ID slot, CK_FLAGS flags, void *, CK_NOTIFY,
 			CK_SESSION_HANDLE_PTR h) -> CK_RV {
-		trace.invalid |= flags != CKF_SERIAL_SESSION || !device.readers.contains(slot);
+		trace.invalid |= flags != (CKF_SERIAL_SESSION |
+			(device.expectedRw ? CKF_RW_SESSION : 0)) || !device.readers.contains(slot);
 		*h = ++device.next;
 		device.sessions.insert(*h, Session{slot, false, false, false, {}});
 		trace.opens++;
@@ -291,7 +295,8 @@ void installMock(CK_FUNCTION_LIST *f)
 		if (!device.sessions.contains(h))
 			return CKR_SESSION_HANDLE_INVALID;
 		trace.loginSlot = device.sessions[h].slot;
-		trace.invalid |= role != CKU_USER || !pin || size != CK_ULONG(credential.size())
+		trace.loginRole = role;
+		trace.invalid |= role != device.expectedRole || !pin || size != CK_ULONG(credential.size())
 			|| memcmp(pin, credential.constData(), size) != 0;
 		if (device.fault == BadPin)
 			return device.inject(CKR_PIN_INCORRECT);

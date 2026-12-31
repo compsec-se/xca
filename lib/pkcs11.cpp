@@ -356,7 +356,10 @@ static QDialog *newPinPadBox()
 bool pkcs11::tokenLoginForModification()
 {
 	tkInfo ti = tokenInfo();
-	const bool so = ti.need_SO_for_object_mod();
+	// YKCS11 requires SO access, while the YubiHSM module only accepts USER.
+	const bool hsm = isYubiHsm(ti.manufacturerID(), ti.model()) &&
+		isYubiHsmModule(p11slot.lib);
+	const bool so = !hsm && ti.need_SO_for_object_mod();
 	QString prompt;
 	if (so && isYkcs11Piv(p11slot)) {
 		prompt = QObject::tr("Please enter the PIV Management Key for token %1 as hexadecimal text.\n"

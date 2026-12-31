@@ -818,6 +818,11 @@ void pki_scard::generate(const keyjob &task)
 
 	pkcs11 p11;
 	const tkInfo ti = p11.tokenInfo(task.slot);
+	// The generic generation template requests wrapping capabilities. Keep
+	// YubiHSM generation unavailable until its signing-only template and
+	// returned-object binding are implemented together.
+	if (pkcs11::isYubiHsmToken(task.slot, ti))
+		throw errorEx(tr("YubiHSM key generation requires a signing-only template."));
 	if (task.policy.explicitPolicy())
 		pkcs11::checkGenerationPolicy(task.slot, ti, task.policy);
 	if (ti.fixed_ids().isEmpty()) {

@@ -190,6 +190,57 @@ private slots:
 	// Calibration only. These calls deliberately bypass decryptKey() so a
 	// broken application path cannot make every negative test appear green.
 	void provider_data() { algorithms(); }
+	void modificationRole_data()
+	{
+		QTest::addColumn<int>("profile");
+		QTest::addColumn<bool>("otherModule");
+		QTest::addColumn<int>("role");
+		QTest::newRow("yubihsm") << int(Hsm) << false << int(CKU_USER);
+		QTest::newRow("yubikey-piv") << int(Piv) << false << int(CKU_SO);
+		QTest::newRow("other-yubico-model") << int(UnknownYubico) << false << int(CKU_SO);
+		QTest::newRow("generic-token") << int(Generic) << false << int(CKU_USER);
+		QTest::newRow("unidentified-hsm-module") << int(Hsm) << true << int(CKU_SO);
+	}
+	void modificationRole()
+	{
+		QFETCH(int, profile);
+		QFETCH(bool, otherModule);
+		QFETCH(int, role);
+		device = {};
+		trace = {};
+		device.profile = Profile(profile);
+		device.expectedRole = CK_USER_TYPE(role);
+		device.expectedRw = true;
+		device.fault = otherModule ? WrongModule : None;
+		{
+			pkcs11 session;
+			session.startSession(slotid(&module, primary), true);
+			QVERIFY(session.tokenLoginForModification());
+		}
+		QCOMPARE(trace.loginRole, CK_USER_TYPE(role));
+		QCOMPARE(trace.prompts, 1);
+		QCOMPARE(trace.logins, 1);
+		QCOMPARE(trace.writes, 0);
+	}
+	void generationLocked()
+	{
+		device = {};
+		trace = {};
+		keyjob task("RSA:3072");
+		task.slot = slotid(&module, primary);
+		StoredKey card;
+		bool rejected = false;
+		try {
+			card.generate(task);
+		} catch (const errorEx &err) {
+			rejected = err.getString().contains("signing-only template");
+		}
+		QVERIFY(rejected);
+		QCOMPARE(trace.opens, 0);
+		QCOMPARE(trace.prompts, 0);
+		QCOMPARE(trace.logins, 0);
+		QCOMPARE(trace.writes, 0);
+	}
 	void provider()
 	{
 		QFETCH(bool, ec);
