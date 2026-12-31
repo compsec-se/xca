@@ -205,6 +205,7 @@ class pkcs11
 			CK_MECHANISM_INFO *info);
 		void startSession(const slotid &slot, bool rw = false);
 		static bool isYubiHsm(const QString &manufacturer, const QString &model);
+		static bool isYubiHsmToken(const slotid &slot, const tkInfo &info);
 		void startYubiHsmSession(const QString &serial);
 
 		/* Session based functions */

@@ -241,6 +241,33 @@ private slots:
 		QCOMPARE(trace.logins, 0);
 		QCOMPARE(trace.writes, 0);
 	}
+	void generationProfile_data()
+	{
+		QTest::addColumn<int>("profile");
+		QTest::addColumn<bool>("otherModule");
+		QTest::addColumn<bool>("hsm");
+		QTest::newRow("yubihsm") << int(Hsm) << false << true;
+		QTest::newRow("same-model-other-module") << int(Hsm) << true << false;
+		QTest::newRow("piv") << int(Piv) << false << false;
+		QTest::newRow("generic") << int(Generic) << false << false;
+	}
+	void generationProfile()
+	{
+		QFETCH(int, profile);
+		QFETCH(bool, otherModule);
+		QFETCH(bool, hsm);
+		device = {};
+		trace = {};
+		device.profile = Profile(profile);
+		device.fault = otherModule ? WrongModule : None;
+		const slotid selected(&module, primary);
+		pkcs11 session;
+		const tkInfo info = session.tokenInfo(selected);
+		QCOMPARE(pkcs11::isYubiHsmToken(selected, info), hsm);
+		QCOMPARE(trace.opens, 0);
+		QCOMPARE(trace.prompts, 0);
+		QCOMPARE(trace.writes, 0);
+	}
 	void provider()
 	{
 		QFETCH(bool, ec);

@@ -117,6 +117,12 @@ static bool isYubiHsmModule(pkcs11_lib *lib)
 			"YubiHSM PKCS#11 Library";
 }
 
+bool pkcs11::isYubiHsmToken(const slotid &slot, const tkInfo &info)
+{
+	return isYubiHsm(info.manufacturerID(), info.model()) &&
+		isYubiHsmModule(slot.lib);
+}
+
 // A YubiHSM can hide even public objects until the user logs in. Route the
 // prompt by module, model and serial before looking for the stored key.
 void pkcs11::startYubiHsmSession(const QString &serial)
@@ -357,8 +363,7 @@ bool pkcs11::tokenLoginForModification()
 {
 	tkInfo ti = tokenInfo();
 	// YKCS11 requires SO access, while the YubiHSM module only accepts USER.
-	const bool hsm = isYubiHsm(ti.manufacturerID(), ti.model()) &&
-		isYubiHsmModule(p11slot.lib);
+	const bool hsm = isYubiHsmToken(p11slot, ti);
 	const bool so = !hsm && ti.need_SO_for_object_mod();
 	QString prompt;
 	if (so && isYkcs11Piv(p11slot)) {
