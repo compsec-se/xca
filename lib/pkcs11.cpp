@@ -837,7 +837,9 @@ pk11_attr_data pkcs11::findUniqueHsmId()
 
 pk11_attr_data pkcs11::generateKey(QString name, unsigned long mech,
 				unsigned long bits, int nid, const pk11_attr_data &id,
-				const Ykcs11GenerationPolicy &policy)
+				const Ykcs11GenerationPolicy &policy,
+				CK_OBJECT_HANDLE *publicObject,
+				CK_OBJECT_HANDLE *privateObject)
 {
 #ifdef OPENSSL_NO_EC
 	(void)nid;
@@ -850,7 +852,9 @@ pk11_attr_data pkcs11::generateKey(QString name, unsigned long mech,
 	if (hsm && (id.getData().size() != 2 || name.toUtf8().size() > 40))
 		throw errorEx(QObject::tr("YubiHSM generation requires a two-byte ID and a label of at most 40 UTF-8 bytes."));
 	CK_RV rv;
-	CK_OBJECT_HANDLE pubkey, privkey, dsa_param_obj;
+	CK_OBJECT_HANDLE pubkey = CK_INVALID_HANDLE;
+	CK_OBJECT_HANDLE privkey = CK_INVALID_HANDLE;
+	CK_OBJECT_HANDLE dsa_param_obj;
 	pk11_attlist priv_atts, pub_atts, dsa_param;
 	CK_MECHANISM mechanism = {mech, NULL_PTR, 0};
 	pk11_attr_data label(CKA_LABEL, name.toUtf8());
@@ -951,6 +955,10 @@ pk11_attr_data pkcs11::generateKey(QString name, unsigned long mech,
 				.arg(pk11errorString(rv)));
 		pk11error("C_GenerateKeyPair", rv);
 	}
+	if (publicObject)
+		*publicObject = pubkey;
+	if (privateObject)
+		*privateObject = privkey;
 	return id;
 }
 

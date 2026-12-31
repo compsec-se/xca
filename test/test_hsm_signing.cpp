@@ -222,25 +222,6 @@ private slots:
 		QCOMPARE(trace.logins, 1);
 		QCOMPARE(trace.writes, 0);
 	}
-	void generationLocked()
-	{
-		device = {};
-		trace = {};
-		keyjob task("RSA:3072");
-		task.slot = slotid(&module, primary);
-		StoredKey card;
-		bool rejected = false;
-		try {
-			card.generate(task);
-		} catch (const errorEx &err) {
-			rejected = err.getString().contains("signing-only template");
-		}
-		QVERIFY(rejected);
-		QCOMPARE(trace.opens, 0);
-		QCOMPARE(trace.prompts, 0);
-		QCOMPARE(trace.logins, 0);
-		QCOMPARE(trace.writes, 0);
-	}
 	void generationProfile_data()
 	{
 		QTest::addColumn<int>("profile");

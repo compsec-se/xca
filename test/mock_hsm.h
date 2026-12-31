@@ -35,7 +35,10 @@ enum Fault {
 	PublicId, MissingPrivate, DuplicatePrivate, PrivateId, PrivateType,
 	PrivateClass, PrivateKey, PublicRead, PrivateRead, InitError, FindError,
 	FinalError, Denied, SignError, WrongSerial, Ambiguous, Swapped,
-	WrongModel, WrongVendor, WrongModule, MissingSerial, Removed, CorruptSignature
+	WrongModel, WrongVendor, WrongModule, MissingSerial, Removed, CorruptSignature,
+	GeneratedPublicId, GeneratedPrivateId, GeneratedPublicHandle,
+	GeneratedPrivateHandle, GeneratedExtractable, GeneratedNoSign,
+	GeneratedPartialFailure
 };
 
 struct Session {
@@ -65,6 +68,7 @@ struct Device {
 	CK_USER_TYPE expectedRole = CKU_USER;
 	bool expectedRw = false;
 	bool allowGenerate = false;
+	bool generatedVerify = true;
 	Fault fault = None;
 	bool hidePublic = true, strictFilters = true, ec = false;
 	CK_SESSION_HANDLE next = 100;
@@ -315,6 +319,16 @@ void installMock(CK_FUNCTION_LIST *f)
 		return CKR_OK;
 	};
 	f->C_GetAttributeValue = readAttributes;
+	f->C_SeedRandom = [](CK_SESSION_HANDLE h, CK_BYTE_PTR, CK_ULONG) -> CK_RV {
+		return device.authenticated(h) ? CKR_OK : CKR_USER_NOT_LOGGED_IN;
+	};
+	f->C_GenerateRandom = [](CK_SESSION_HANDLE h, CK_BYTE_PTR bytes,
+			CK_ULONG size) -> CK_RV {
+		if (!device.authenticated(h))
+			return CKR_USER_NOT_LOGGED_IN;
+		memset(bytes, 0x5a, size);
+		return CKR_OK;
+	};
 	f->C_FindObjectsInit = findInit;
 	f->C_FindObjects = [](CK_SESSION_HANDLE h, CK_OBJECT_HANDLE_PTR result,
 			CK_ULONG max, CK_ULONG_PTR count) -> CK_RV {
@@ -410,8 +424,28 @@ void installMock(CK_FUNCTION_LIST *f)
 			trace.generatedPrivate[attr.type] = QByteArray(
 				static_cast<const char *>(attr.pValue), attr.ulValueLen);
 		}
-		*publicObject = pub;
-		*privateObject = priv;
+		if (device.signingKey) {
+			device.id = trace.generatedPublic.value(CKA_ID);
+			device.publicAttrs = HsmKeys::attributes(device.signingKey);
+			device.publicAttrs[CKA_CLASS] = bytes(CK_OBJECT_CLASS(CKO_PUBLIC_KEY));
+			device.publicAttrs[CKA_PRIVATE] = bytes(CK_BBOOL(CK_TRUE));
+			device.publicAttrs[CKA_ID] = device.fault == GeneratedPublicId ?
+				QByteArray::fromHex("0005") : device.id;
+			device.publicAttrs[CKA_LABEL] = trace.generatedPublic.value(CKA_LABEL);
+			device.publicAttrs[CKA_VERIFY] = bytes(CK_BBOOL(device.generatedVerify));
+			device.privateAttrs = device.publicAttrs;
+			device.privateAttrs[CKA_CLASS] = bytes(CK_OBJECT_CLASS(CKO_PRIVATE_KEY));
+			device.privateAttrs[CKA_ID] = device.fault == GeneratedPrivateId ?
+				QByteArray::fromHex("0005") : device.id;
+			device.privateAttrs[CKA_SIGN] = bytes(CK_BBOOL(device.fault != GeneratedNoSign));
+			device.privateAttrs[CKA_SENSITIVE] = bytes(CK_BBOOL(CK_TRUE));
+			device.privateAttrs[CKA_EXTRACTABLE] = bytes(CK_BBOOL(device.fault == GeneratedExtractable));
+			device.privateAttrs[CKA_ALWAYS_AUTHENTICATE] = bytes(CK_BBOOL(CK_FALSE));
+		}
+		*publicObject = device.fault == GeneratedPublicHandle ? CK_INVALID_HANDLE : pub;
+		*privateObject = device.fault == GeneratedPrivateHandle ? CK_INVALID_HANDLE : priv;
+		if (device.fault == GeneratedPartialFailure)
+			return device.inject(CKR_DEVICE_ERROR);
 		return CKR_OK;
 	};
 }

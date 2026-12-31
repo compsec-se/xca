@@ -672,6 +672,8 @@ public:
 	QString name;
 	pkcs11 *p11;
 	pk11_attr_data id;
+	CK_OBJECT_HANDLE publicObject = CK_INVALID_HANDLE;
+	CK_OBJECT_HANDLE privateObject = CK_INVALID_HANDLE;
 
 	keygenThread(const keyjob &t, const QString &n, pkcs11 *_p11,
 				const pk11_attr_data &_id)
@@ -681,7 +683,8 @@ public:
 	{
 		try {
 			id = p11->generateKey(name, task.ktype.mech, task.size,
-						task.ec_nid, id, task.policy);
+						task.ec_nid, id, task.policy, &publicObject,
+						&privateObject);
 		} catch (errorEx &e) {
 			err = e;
 		}
@@ -741,12 +744,13 @@ static QString certificateVisibility(const pkcs11::DestinationInfo &info)
 	return lines.join('\n');
 }
 
-pki_scard::KeyDestination pki_scard::select_id(const pkcs11 &p11,
+pki_scard::KeyDestination pki_scard::select_id(pkcs11 &p11,
 					const slotid &slot, const tkInfo &ti) const
 {
 	const auto ids = ti.fixed_ids();
 	if (ids.isEmpty())
-		return { p11.findUniqueID(CKO_PUBLIC_KEY), ti, false, {} };
+		return { p11.isYubiHsmToken() ? p11.findUniqueHsmId() :
+			p11.findUniqueID(CKO_PUBLIC_KEY), ti, false, {} };
 
 	QDialog dialog;
 	Ui::SelectToken ui;
@@ -818,21 +822,22 @@ void pki_scard::generate(const keyjob &task)
 
 	pkcs11 p11;
 	const tkInfo ti = p11.tokenInfo(task.slot);
-	// The generic generation template requests wrapping capabilities. Keep
-	// YubiHSM generation unavailable until its signing-only template and
-	// returned-object binding are implemented together.
-	if (pkcs11::isYubiHsmToken(task.slot, ti))
-		throw errorEx(tr("YubiHSM key generation requires a signing-only template."));
+	const bool hsm = pkcs11::isYubiHsmToken(task.slot, ti);
+	if (hsm && task.ktype.mech != CKM_RSA_PKCS_KEY_PAIR_GEN)
+		throw errorEx(tr("Only RSA signing key generation is supported on YubiHSM."));
 	if (task.policy.explicitPolicy())
 		pkcs11::checkGenerationPolicy(task.slot, ti, task.policy);
 	if (ti.fixed_ids().isEmpty()) {
 		p11.startSession(task.slot, true);
 		if (!ti.sameToken(p11.tokenInfo()))
 			throw errorEx(tr("The selected token has changed."));
+		if (hsm && !p11.tokenLoginForModification())
+			throw errorEx();
 		p11.getRandom();
 	}
 	const auto destination = select_id(p11, task.slot, ti);
-	destination.authorize(p11, task.slot);
+	if (!hsm)
+		destination.authorize(p11, task.slot);
 	if (destination.fixed)
 		p11.getRandom();
 
@@ -844,6 +849,50 @@ void pki_scard::generate(const keyjob &task)
 	}
 	if (!kt.err.isEmpty())
 		throw errorEx(kt.err);
+	if (hsm) {
+		try {
+			if (kt.publicObject == CK_INVALID_HANDLE ||
+				kt.privateObject == CK_INVALID_HANDLE)
+				throw errorEx(tr("The provider returned an invalid generated key handle."));
+			for (const auto entry : {qMakePair(kt.publicObject, CK_OBJECT_CLASS(CKO_PUBLIC_KEY)),
+					qMakePair(kt.privateObject, CK_OBJECT_CLASS(CKO_PRIVATE_KEY))}) {
+				pk11_attr_ulong objectClass(CKA_CLASS);
+				pk11_attr_ulong objectType(CKA_KEY_TYPE);
+				pk11_attr_data objectId(CKA_ID);
+				p11.loadAttribute(objectClass, entry.first);
+				p11.loadAttribute(objectType, entry.first);
+				p11.loadAttribute(objectId, entry.first);
+				if (objectClass.getAttribute()->ulValueLen != sizeof(CK_OBJECT_CLASS) ||
+					objectClass.getValue() != entry.second ||
+					objectType.getAttribute()->ulValueLen != sizeof(CK_KEY_TYPE) ||
+					objectType.getValue() != CKK_RSA ||
+					objectId.getData() != kt.id.getData())
+					throw errorEx(tr("The generated YubiHSM object does not match the requested key."));
+			}
+			pk11_attr_bool canSign(CKA_SIGN);
+			pk11_attr_bool sensitive(CKA_SENSITIVE);
+			pk11_attr_bool extractable(CKA_EXTRACTABLE);
+			p11.loadAttribute(canSign, kt.privateObject);
+			p11.loadAttribute(sensitive, kt.privateObject);
+			p11.loadAttribute(extractable, kt.privateObject);
+			if (canSign.getAttribute()->ulValueLen != sizeof(CK_BBOOL) ||
+				sensitive.getAttribute()->ulValueLen != sizeof(CK_BBOOL) ||
+				extractable.getAttribute()->ulValueLen != sizeof(CK_BBOOL) ||
+				!canSign.getValue() ||
+				!sensitive.getValue() || extractable.getValue())
+				throw errorEx(tr("The generated YubiHSM key has unexpected usage attributes."));
+			QSharedPointer<EVP_PKEY> publicKey(load_pubkey(p11, kt.publicObject, CKK_RSA), EVP_PKEY_free);
+			QSharedPointer<EVP_PKEY> privateView(load_pubkey(p11, kt.privateObject, CKK_RSA), EVP_PKEY_free);
+			if (!publicKey || !privateView ||
+				EVP_PKEY_eq(publicKey.data(), privateView.data()) != 1)
+				throw errorEx(tr("The generated YubiHSM key views do not match."));
+			load_token(p11, kt.publicObject);
+			return;
+		} catch (const errorEx &err) {
+			throw errorEx(tr("YubiHSM may contain a newly generated key. Inspect the token before retrying. %1")
+				.arg(err.getString()));
+		}
+	}
 
 	atts << pk11_attr_ulong(CKA_CLASS, CKO_PUBLIC_KEY) << kt.id;
 	QList<CK_OBJECT_HANDLE> objects = p11.objectList(atts);

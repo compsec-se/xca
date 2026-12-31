@@ -149,6 +149,131 @@ private slots:
 		QCOMPARE(trace.writes, 0);
 		QCOMPARE(trace.closes, trace.opens);
 	}
+	void generatedKeyBindsToReturnedObjects_data()
+	{
+		QTest::addColumn<bool>("verifyReported");
+		QTest::newRow("verify-reported") << true;
+		QTest::newRow("verify-not-reported") << false;
+	}
+	void generatedKeyBindsToReturnedObjects()
+	{
+		QFETCH(bool, verifyReported);
+		const auto key = HsmKeys::generate(false);
+		QVERIFY(key);
+		device = {};
+		trace = {};
+		device.profile = Hsm;
+		device.expectedRw = true;
+		device.allowGenerate = true;
+		device.generatedVerify = verifyReported;
+		device.signingKey = key.data();
+		keyjob task("RSA:3072");
+		task.slot = slotid(&module, primary);
+		pki_scard card("Generated HSM key");
+		try {
+			card.generate(task);
+		} catch (const errorEx &err) {
+			QFAIL(qPrintable(err.getString()));
+		}
+		QVERIFY(!trace.invalid);
+		QCOMPARE(trace.generations, 1);
+		QCOMPARE(trace.writes, 1);
+		QCOMPARE(trace.prompts, 1);
+		QCOMPARE(trace.loginRole, CK_USER_TYPE(CKU_USER));
+		QCOMPARE(trace.publicQueries, 1);
+		QCOMPARE(trace.privateQueries, 1);
+		QVERIFY(trace.events.indexOf("login" + QString::number(trace.loginSession)) <
+			trace.events.indexOf("public" + QString::number(trace.publicSession)));
+		QCOMPARE(card.getId(), QString::fromLatin1(device.id.toHex()));
+		QCOMPARE(device.publicAttrs.value(CKA_PRIVATE), bytes(CK_BBOOL(CK_TRUE)));
+		QCOMPARE(card.getSerial(), QString("00000007"));
+		QCOMPARE(EVP_PKEY_eq(card.getPubKey(), key.data()), 1);
+		QCOMPARE(trace.closes, trace.opens);
+		QVERIFY(device.sessions.isEmpty());
+
+		// A later signing operation must use the persisted public key and ID.
+		trace = {};
+		device.expectedRw = false;
+		EVP_PKEY *rawTokenKey = nullptr;
+		try {
+			rawTokenKey = card.decryptKey();
+		} catch (const errorEx &err) {
+			QFAIL(qPrintable(err.getString()));
+		}
+		QSharedPointer<EVP_PKEY> tokenKey(rawTokenKey, EVP_PKEY_free);
+		QVERIFY(tokenKey && HsmKeys::verifyRequest(tokenKey.data(), card.getPubKey()));
+		QCOMPARE(trace.signs, 1);
+		tokenKey.clear();
+		QCOMPARE(trace.closes, trace.opens);
+	}
+
+	void generatedKeyReadbackFailures_data()
+	{
+		QTest::addColumn<int>("fault");
+		QTest::newRow("public-id") << int(GeneratedPublicId);
+		QTest::newRow("private-id") << int(GeneratedPrivateId);
+		QTest::newRow("public-handle") << int(GeneratedPublicHandle);
+		QTest::newRow("private-handle") << int(GeneratedPrivateHandle);
+		QTest::newRow("extractable") << int(GeneratedExtractable);
+		QTest::newRow("sign-disabled") << int(GeneratedNoSign);
+		QTest::newRow("provider-partial-failure") << int(GeneratedPartialFailure);
+	}
+	void generatedKeyReadbackFailures()
+	{
+		QFETCH(int, fault);
+		const auto key = HsmKeys::generate(false);
+		QVERIFY(key);
+		device = {};
+		trace = {};
+		device.profile = Hsm;
+		device.fault = Fault(fault);
+		device.expectedRw = true;
+		device.allowGenerate = true;
+		device.signingKey = key.data();
+		keyjob task("RSA:3072");
+		task.slot = slotid(&module, primary);
+		pki_scard card("Generated HSM key");
+		QString failure;
+		try {
+			card.generate(task);
+		} catch (const errorEx &err) {
+			failure = err.getString();
+		}
+		QVERIFY(failure.contains("inspect the token", Qt::CaseInsensitive));
+		QCOMPARE(trace.generations, 1);
+		QCOMPARE(trace.writes, 1);
+		QCOMPARE(trace.prompts, 1);
+		QCOMPARE(trace.closes, trace.opens);
+		QVERIFY(device.sessions.isEmpty());
+	}
+
+	void genericGenerationKeepsLegacyPath()
+	{
+		const auto key = HsmKeys::generate(false);
+		QVERIFY(key);
+		device = {};
+		trace = {};
+		device.profile = Generic;
+		device.hidePublic = device.strictFilters = false;
+		device.expectedRw = true;
+		device.allowGenerate = true;
+		device.signingKey = key.data();
+		keyjob task("RSA:3072");
+		task.slot = slotid(&module, primary);
+		pki_scard card("Generated generic key");
+		try {
+			card.generate(task);
+		} catch (const errorEx &err) {
+			QFAIL(qPrintable(err.getString()));
+		}
+		QCOMPARE(trace.generations, 1);
+		QCOMPARE(trace.generatedPrivate.value(CKA_UNWRAP), bytes(CK_BBOOL(CK_TRUE)));
+		QCOMPARE(trace.publicQueries, 2);
+		QCOMPARE(trace.privateQueries, 0);
+		QCOMPARE(card.getId(), QString::fromLatin1(device.id.toHex()));
+		QCOMPARE(EVP_PKEY_eq(card.getPubKey(), key.data()), 1);
+		QCOMPARE(trace.closes, trace.opens);
+	}
 };
 
 QTEST_GUILESS_MAIN(test_hsm_generation)

@@ -246,7 +246,9 @@ class pkcs11
 		pk11_attr_data generateKey(QString name,
 			unsigned long ec_rsa_mech, unsigned long bits, int nid,
 			const pk11_attr_data &id,
-			const Ykcs11GenerationPolicy &policy = {});
+			const Ykcs11GenerationPolicy &policy = {},
+			CK_OBJECT_HANDLE *publicObject = nullptr,
+			CK_OBJECT_HANDLE *privateObject = nullptr);
 		static bool isYkcs11Piv(const slotid &slot);
 		static void checkGenerationPolicy(const slotid &slot,
 			const tkInfo &info, const Ykcs11GenerationPolicy &policy);
