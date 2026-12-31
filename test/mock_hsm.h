@@ -49,6 +49,9 @@ struct Trace {
 	int logins = 0, logouts = 0, starts = 0, finals = 0, writes = 0;
 	int hidden = 0, unsupported = 0, publicQueries = 0, privateQueries = 0;
 	int signInit = 0, signs = 0, injected = 0;
+	int generations = 0;
+	CK_MECHANISM_TYPE generationMechanism = 0;
+	Attributes generatedPublic, generatedPrivate;
 	bool invalid = false, exactIds = true, narrow = true;
 	CK_SLOT_ID loginSlot = 0, signSlot = 0;
 	CK_USER_TYPE loginRole = CKU_USER;
@@ -61,6 +64,7 @@ struct Device {
 	Profile profile = Hsm;
 	CK_USER_TYPE expectedRole = CKU_USER;
 	bool expectedRw = false;
+	bool allowGenerate = false;
 	Fault fault = None;
 	bool hidePublic = true, strictFilters = true, ec = false;
 	CK_SESSION_HANDLE next = 100;
@@ -383,8 +387,32 @@ void installMock(CK_FUNCTION_LIST *f)
 	};
 	f->C_SetAttributeValue = [](CK_SESSION_HANDLE, CK_OBJECT_HANDLE,
 			CK_ATTRIBUTE_PTR, CK_ULONG) -> CK_RV { trace.writes++; return CKR_FUNCTION_NOT_SUPPORTED; };
-	f->C_GenerateKeyPair = [](CK_SESSION_HANDLE, CK_MECHANISM_PTR, CK_ATTRIBUTE_PTR,
-			CK_ULONG, CK_ATTRIBUTE_PTR, CK_ULONG, CK_OBJECT_HANDLE_PTR, CK_OBJECT_HANDLE_PTR)
-			-> CK_RV { trace.writes++; return CKR_FUNCTION_NOT_SUPPORTED; };
+	f->C_GenerateKeyPair = [](CK_SESSION_HANDLE h, CK_MECHANISM_PTR mechanism,
+			CK_ATTRIBUTE_PTR publicAttrs, CK_ULONG publicCount,
+			CK_ATTRIBUTE_PTR privateAttrs, CK_ULONG privateCount,
+			CK_OBJECT_HANDLE_PTR publicObject, CK_OBJECT_HANDLE_PTR privateObject) -> CK_RV {
+		trace.writes++;
+		if (!device.allowGenerate)
+			return CKR_FUNCTION_NOT_SUPPORTED;
+		if (!device.authenticated(h))
+			return CKR_USER_NOT_LOGGED_IN;
+		trace.generations++;
+		trace.generationMechanism = mechanism->mechanism;
+		for (CK_ULONG i = 0; i < publicCount; ++i) {
+			const auto &attr = publicAttrs[i];
+			trace.invalid |= trace.generatedPublic.contains(attr.type);
+			trace.generatedPublic[attr.type] = QByteArray(
+				static_cast<const char *>(attr.pValue), attr.ulValueLen);
+		}
+		for (CK_ULONG i = 0; i < privateCount; ++i) {
+			const auto &attr = privateAttrs[i];
+			trace.invalid |= trace.generatedPrivate.contains(attr.type);
+			trace.generatedPrivate[attr.type] = QByteArray(
+				static_cast<const char *>(attr.pValue), attr.ulValueLen);
+		}
+		*publicObject = pub;
+		*privateObject = priv;
+		return CKR_OK;
+	};
 }
 }

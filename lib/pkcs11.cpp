@@ -123,6 +123,11 @@ bool pkcs11::isYubiHsmToken(const slotid &slot, const tkInfo &info)
 		isYubiHsmModule(slot.lib);
 }
 
+bool pkcs11::isYubiHsmToken() const
+{
+	return isYubiHsmToken(p11slot, tokenInfo());
+}
+
 // A YubiHSM can hide even public objects until the user logs in. Route the
 // prompt by module, model and serial before looking for the stored key.
 void pkcs11::startYubiHsmSession(const QString &serial)
@@ -800,6 +805,36 @@ void pkcs11::checkGenerationPolicy(const slotid &slot, const tkInfo &info,
 		throw errorEx(QObject::tr("The token firmware does not support the requested key policy"));
 }
 
+pk11_attr_data pkcs11::findUniqueHsmId()
+{
+	if (!isYubiHsmToken() || needsLogin(false))
+		throw errorEx(QObject::tr("YubiHSM key ID selection requires an authenticated session."));
+
+	// The native YubiHSM object ID is two bytes in network byte order. A
+	// longer CKA_ID can need a separate metadata object and capability.
+	for (int attempt = 0; attempt < 64; ++attempt) {
+		unsigned char value[2];
+		if (RAND_bytes(value, sizeof(value)) != 1)
+			throw errorEx(QObject::tr("Could not generate a YubiHSM key ID."));
+		// Leave the low 0x00xx range available for established objects.
+		if (value[0] == 0)
+			continue;
+		pk11_attr_data id(CKA_ID, value, sizeof(value));
+		bool occupied = false;
+		for (CK_OBJECT_CLASS cls : {CKO_PUBLIC_KEY, CKO_PRIVATE_KEY}) {
+			pk11_attlist attrs(pk11_attr_ulong(CKA_CLASS, cls));
+			attrs << id;
+			if (!objectList(attrs).isEmpty()) {
+				occupied = true;
+				break;
+			}
+		}
+		if (!occupied)
+			return id;
+	}
+	throw errorEx(QObject::tr("Could not find an unused YubiHSM key ID."));
+}
+
 pk11_attr_data pkcs11::generateKey(QString name, unsigned long mech,
 				unsigned long bits, int nid, const pk11_attr_data &id,
 				const Ykcs11GenerationPolicy &policy)
@@ -809,6 +844,11 @@ pk11_attr_data pkcs11::generateKey(QString name, unsigned long mech,
 #endif
 	tkInfo ti = tokenInfo();
 	checkGenerationPolicy(p11slot, ti, policy);
+	const bool hsm = isYubiHsmToken();
+	if (hsm && mech != CKM_RSA_PKCS_KEY_PAIR_GEN)
+		throw errorEx(QObject::tr("Only RSA signing key generation is supported on YubiHSM."));
+	if (hsm && (id.getData().size() != 2 || name.toUtf8().size() > 40))
+		throw errorEx(QObject::tr("YubiHSM generation requires a two-byte ID and a label of at most 40 UTF-8 bytes."));
 	CK_RV rv;
 	CK_OBJECT_HANDLE pubkey, privkey, dsa_param_obj;
 	pk11_attlist priv_atts, pub_atts, dsa_param;
@@ -818,28 +858,34 @@ pk11_attr_data pkcs11::generateKey(QString name, unsigned long mech,
 	pub_atts << label << id <<
 		pk11_attr_ulong(CKA_CLASS, CKO_PUBLIC_KEY) <<
 		pk11_attr_bool(CKA_TOKEN, true) <<
-		pk11_attr_bool(CKA_PRIVATE, false) <<
-		pk11_attr_bool(CKA_ENCRYPT, true) <<
-		pk11_attr_bool(CKA_VERIFY, true) <<
-		pk11_attr_bool(CKA_WRAP, true);
+		pk11_attr_bool(CKA_PRIVATE, false);
 
 	priv_atts << label << id <<
 		pk11_attr_ulong(CKA_CLASS, CKO_PRIVATE_KEY) <<
 		pk11_attr_bool(CKA_TOKEN, true) <<
 		pk11_attr_bool(CKA_PRIVATE, true) <<
-		pk11_attr_bool(CKA_SENSITIVE, true) <<
-		pk11_attr_bool(CKA_DECRYPT, true) <<
-		pk11_attr_bool(CKA_SIGN, true) <<
-		pk11_attr_bool(CKA_UNWRAP, true);
-	if (policy.pin != Ykcs11GenerationPolicy::Pin::DeviceDefault) {
-		const CK_BYTE value = static_cast<CK_BYTE>(policy.pin);
-		priv_atts << pk11_attr_data(CKA_YUBICO_PIN_POLICY, &value,
+		pk11_attr_bool(CKA_SENSITIVE, true);
+	if (hsm) {
+		pub_atts << pk11_attr_bool(CKA_VERIFY, true);
+		priv_atts << pk11_attr_bool(CKA_SIGN, true) <<
+			pk11_attr_bool(CKA_EXTRACTABLE, false);
+	} else {
+		pub_atts << pk11_attr_bool(CKA_ENCRYPT, true) <<
+			pk11_attr_bool(CKA_VERIFY, true) <<
+			pk11_attr_bool(CKA_WRAP, true);
+		priv_atts << pk11_attr_bool(CKA_DECRYPT, true) <<
+			pk11_attr_bool(CKA_SIGN, true) <<
+			pk11_attr_bool(CKA_UNWRAP, true);
+		if (policy.pin != Ykcs11GenerationPolicy::Pin::DeviceDefault) {
+			const CK_BYTE value = static_cast<CK_BYTE>(policy.pin);
+			priv_atts << pk11_attr_data(CKA_YUBICO_PIN_POLICY, &value,
 							 sizeof(value));
-	}
-	if (policy.touch != Ykcs11GenerationPolicy::Touch::DeviceDefault) {
-		const CK_BYTE value = static_cast<CK_BYTE>(policy.touch);
-		priv_atts << pk11_attr_data(CKA_YUBICO_TOUCH_POLICY, &value,
+		}
+		if (policy.touch != Ykcs11GenerationPolicy::Touch::DeviceDefault) {
+			const CK_BYTE value = static_cast<CK_BYTE>(policy.touch);
+			priv_atts << pk11_attr_data(CKA_YUBICO_TOUCH_POLICY, &value,
 							 sizeof(value));
+		}
 	}
 
 	switch (mech) {
@@ -900,6 +946,9 @@ pk11_attr_data pkcs11::generateKey(QString name, unsigned long mech,
 		priv_atts.getAttributes(), priv_atts.length(),
 		&pubkey, &privkey);
 	if (rv != CKR_OK) {
+		if (hsm)
+			throw errorEx(QObject::tr("C_GenerateKeyPair failed on YubiHSM: %1. The key may already exist; inspect the token before retrying.")
+				.arg(pk11errorString(rv)));
 		pk11error("C_GenerateKeyPair", rv);
 	}
 	return id;

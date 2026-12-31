@@ -206,6 +206,7 @@ class pkcs11
 		void startSession(const slotid &slot, bool rw = false);
 		static bool isYubiHsm(const QString &manufacturer, const QString &model);
 		static bool isYubiHsmToken(const slotid &slot, const tkInfo &info);
+		bool isYubiHsmToken() const;
 		void startYubiHsmSession(const QString &serial);
 
 		/* Session based functions */
@@ -241,6 +242,7 @@ class pkcs11
 				const tkInfo &expected, const QByteArray &id);
 		void checkFixedKeyId(const pk11_attr_data &id,
 				const QString &destination = {}) const;
+		pk11_attr_data findUniqueHsmId();
 		pk11_attr_data generateKey(QString name,
 			unsigned long ec_rsa_mech, unsigned long bits, int nid,
 			const pk11_attr_data &id,
