@@ -474,12 +474,17 @@ void pki_x509::store_token(bool alwaysSelect)
 			return;
 	}
 
+	const QByteArray certDer = i2d();
 	pk11_attlist p11_atts;
 	p11_atts <<
 		pk11_attr_ulong(CKA_CLASS, CKO_CERTIFICATE) <<
 		pk11_attr_ulong(CKA_CERTIFICATE_TYPE, CKC_X_509) <<
-		pk11_attr_data(CKA_VALUE, i2d());
-	pk11_attlist match_atts(p11_atts);
+		pk11_attr_data(CKA_VALUE, certDer);
+	pk11_attlist match_atts;
+	match_atts <<
+		pk11_attr_ulong(CKA_CLASS, CKO_CERTIFICATE) <<
+		pk11_attr_ulong(CKA_CERTIFICATE_TYPE, CKC_X_509) <<
+		pk11_attr_data(CKA_VALUE, certDer);
 
 	p11.startSession(slot, true);
 

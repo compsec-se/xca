@@ -58,7 +58,8 @@ static struct {
 	QList<CK_OBJECT_HANDLE> matches;
 	int searches;
 	bool active, checkId;
-	int certificateLookups;
+	int certificateLookups, certificateTypedLookups;
+	QList<QByteArray> certificateValues;
 	CertificateCase certificateCase;
 } calls;
 
@@ -177,16 +178,26 @@ static void installMock(CK_FUNCTION_LIST *f)
 			if (match)
 				calls.matches.append(index + 1);
 		}
-		bool certificateClass = false, certificateValue = false;
+		bool certificateClass = false, certificateType = false;
+		QByteArray certificateValue;
+		bool hasCertificateValue = false;
 		for (CK_ULONG i = 0; i < count; ++i) {
 			if (attrs[i].type == CKA_CLASS)
 				certificateClass = *static_cast<CK_OBJECT_CLASS *>(attrs[i].pValue) ==
 					CKO_CERTIFICATE;
-			if (attrs[i].type == CKA_VALUE)
-				certificateValue = true;
+			if (attrs[i].type == CKA_CERTIFICATE_TYPE)
+				certificateType = attrs[i].ulValueLen == sizeof(CK_CERTIFICATE_TYPE) &&
+					*static_cast<CK_CERTIFICATE_TYPE *>(attrs[i].pValue) == CKC_X_509;
+			if (attrs[i].type == CKA_VALUE) {
+				hasCertificateValue = true;
+				certificateValue = QByteArray(static_cast<const char *>(attrs[i].pValue),
+					int(attrs[i].ulValueLen));
+			}
 		}
-		if (certificateClass && certificateValue) {
+		if (certificateClass && hasCertificateValue) {
 			calls.certificateLookups++;
+			calls.certificateTypedLookups += int(certificateType);
+			calls.certificateValues.append(certificateValue);
 			if (calls.certificateCase == VisibleCertificate ||
 			    (calls.certificateCase == HiddenCertificate && calls.authorized))
 				calls.matches.append(0xCA);
@@ -426,8 +437,14 @@ private slots:
 			QVERIFY(failure.contains("C_FindObjects"));
 		else
 			QVERIFY2(failure.isEmpty(), qPrintable(failure));
-		QCOMPARE(calls.certificateLookups,
-			presence == VisibleCertificate || presence == CancelCertificateLogin ? 1 : 2);
+		const int expectedLookups = presence == VisibleCertificate ||
+			presence == CancelCertificateLogin ? 1 : 2;
+		QCOMPARE(calls.certificateLookups, expectedLookups);
+		QCOMPARE(calls.certificateTypedLookups, expectedLookups);
+		QCOMPARE(calls.certificateValues.size(), expectedLookups);
+		const QByteArray certDer = cert.i2d();
+		for (const auto &queriedValue : calls.certificateValues)
+			QCOMPARE(queriedValue, certDer);
 		QCOMPARE(calls.login,
 			presence == VisibleCertificate || presence == CancelCertificateLogin ? 0 : 1);
 		QCOMPARE(calls.create, presence == NewCertificate ? 1 : 0);
