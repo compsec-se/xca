@@ -466,7 +466,11 @@ void pki_x509::store_token(bool alwaysSelect)
 			return;
 	} else {
 		card = dynamic_cast<pki_scard *>(privkey);
-		if (!card || !card->prepare_card(&slot))
+		if (!card)
+			return;
+		if (!compareRefKey(card))
+			throw errorEx(tr("The certificate public key does not match the associated token key"));
+		if (!card->prepare_card(&slot))
 			return;
 	}
 
