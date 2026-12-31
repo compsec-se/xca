@@ -48,6 +48,10 @@ enum Scenario { Empty, Public, Private, Certificate, SessionCertificate,
 	OpenError, WrongToken, ChangedDuringSearch };
 Q_DECLARE_METATYPE(Scenario)
 
+enum CertificateCase { NewCertificate, VisibleCertificate, HiddenCertificate,
+	CancelCertificateLogin, CertificateSearchError };
+Q_DECLARE_METATYPE(CertificateCase)
+
 static struct {
 	int sessions, loginChecks, login, generate, create;
 	int readOnly, readWrite, random, destroy;
@@ -59,6 +63,8 @@ static struct {
 	QList<CK_OBJECT_HANDLE> matches;
 	int searches;
 	bool active, checkId;
+	int certificateLookups;
+	CertificateCase certificateCase;
 } calls;
 
 static QByteArray keyId(CK_ATTRIBUTE_PTR attrs, CK_ULONG count)
@@ -176,12 +182,29 @@ static void installMock(CK_FUNCTION_LIST *f)
 			if (match)
 				calls.matches.append(index + 1);
 		}
+		bool certificateClass = false, certificateValue = false;
+		for (CK_ULONG i = 0; i < count; ++i) {
+			if (attrs[i].type == CKA_CLASS)
+				certificateClass = *static_cast<CK_OBJECT_CLASS *>(attrs[i].pValue) ==
+					CKO_CERTIFICATE;
+			if (attrs[i].type == CKA_VALUE)
+				certificateValue = true;
+		}
+		if (certificateClass && certificateValue) {
+			calls.certificateLookups++;
+			if (calls.certificateCase == VisibleCertificate ||
+			    (calls.certificateCase == HiddenCertificate && calls.authorized))
+				calls.matches.append(0xCA);
+		}
 		return CKR_OK;
 	};
 	f->C_FindObjects = [](CK_SESSION_HANDLE, CK_OBJECT_HANDLE_PTR objects,
 				CK_ULONG max, CK_ULONG_PTR count) -> CK_RV {
 		if (!calls.active)
 			return CKR_OPERATION_NOT_INITIALIZED;
+		if (calls.certificateCase == CertificateSearchError &&
+		    calls.certificateLookups == 2)
+			return CKR_DEVICE_ERROR;
 		if (calls.checkId && calls.scenario == FindError)
 			return CKR_DEVICE_ERROR;
 		*count = 0;
@@ -754,6 +777,70 @@ private slots:
 		QVERIFY(kept && !removed);
 		QCOMPARE(list->model()->rowCount(), 1);
 		QCOMPARE(db_base::fromIndex(list->model()->index(0, 0)), kept.data());
+	}
+
+	void certificateDuplicate_data()
+	{
+		QTest::addColumn<CertificateCase>("presence");
+		QTest::newRow("visible-before-login") << VisibleCertificate;
+		QTest::newRow("visible-after-login") << HiddenCertificate;
+		QTest::newRow("new-certificate") << NewCertificate;
+		QTest::newRow("cancel-login") << CancelCertificateLogin;
+		QTest::newRow("post-login-search-error") << CertificateSearchError;
+	}
+
+	void certificateDuplicate()
+	{
+		QFETCH(CertificateCase, presence);
+		QVERIFY(!pkcs11::libraries.loaded());
+		pkcs11::libraries.add_lib(MOCK_PKCS11);
+		auto cleanup = qScopeGuard([] { pkcs11::libraries.remove_libs(); });
+		auto *module = pkcs11::libraries.libByModelIndex(
+			pkcs11::libraries.index(0, 0));
+		QVERIFY(module && module->isLoaded());
+		installMock(module->ptr());
+		module->ptr()->C_GetSlotList = [](CK_BBOOL, CK_SLOT_ID_PTR ids,
+						CK_ULONG_PTR count) -> CK_RV {
+			if (ids)
+				ids[0] = 1;
+			*count = 1;
+			return CKR_OK;
+		};
+		calls = {};
+		calls.certificateCase = presence;
+		messages->notices.clear();
+		passwords->setExpectations({new pw_expect("mock",
+			presence == CancelCertificateLogin ? pw_cancel : pw_ok)});
+
+		CopyFixture key;
+		pki_x509 cert("test certificate");
+		cert.setPubKey(&key);
+		X509 *x = cert.getCert();
+		QVERIFY(X509_gmtime_adj(X509_getm_notBefore(x), 0));
+		QVERIFY(X509_gmtime_adj(X509_getm_notAfter(x), 3600));
+		QVERIFY(X509_sign(x, key.getPubKey(), EVP_sha256()) > 0);
+		QString failure;
+		try {
+			cert.store_token(true);
+		} catch (const errorEx &err) {
+			failure = err.getString();
+		}
+
+		if (presence == CertificateSearchError)
+			QVERIFY(failure.contains("C_FindObjects"));
+		else
+			QVERIFY2(failure.isEmpty(), qPrintable(failure));
+		QCOMPARE(calls.certificateLookups,
+			presence == VisibleCertificate || presence == CancelCertificateLogin ? 1 : 2);
+		QCOMPARE(calls.login,
+			presence == VisibleCertificate || presence == CancelCertificateLogin ? 0 : 1);
+		QCOMPARE(calls.create, presence == NewCertificate ? 1 : 0);
+		QCOMPARE(calls.sessions, 0);
+		QVERIFY(!calls.active);
+		QCOMPARE(calls.destroy, 0);
+		QCOMPARE(calls.generate, 0);
+		QCOMPARE(messages->notices.size(),
+			presence == VisibleCertificate || presence == HiddenCertificate ? 1 : 0);
 	}
 
 	void operation_data()
