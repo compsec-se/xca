@@ -479,10 +479,11 @@ void pki_x509::store_token(bool alwaysSelect)
 		pk11_attr_ulong(CKA_CLASS, CKO_CERTIFICATE) <<
 		pk11_attr_ulong(CKA_CERTIFICATE_TYPE, CKC_X_509) <<
 		pk11_attr_data(CKA_VALUE, i2d());
+	pk11_attlist match_atts(p11_atts);
 
 	p11.startSession(slot, true);
 
-	QList<CK_OBJECT_HANDLE> objs = p11.objectList(p11_atts);
+	QList<CK_OBJECT_HANDLE> objs = p11.objectList(match_atts);
 	if (objs.count() != 0) {
 		XCA_WARN(tr("This certificate is already on the security token"));
 		return;
@@ -499,6 +500,10 @@ void pki_x509::store_token(bool alwaysSelect)
 
 	if (!p11.tokenLoginForModification())
 		return;
+	if (!p11.objectList(match_atts).isEmpty()) {
+		XCA_WARN(tr("This certificate is already on the security token"));
+		return;
+	}
 
 	p11.createObject(p11_atts);
 }
