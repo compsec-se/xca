@@ -857,8 +857,7 @@ pk11_attr_data pkcs11::generateKey(QString name, unsigned long mech,
 
 	pub_atts << label << id <<
 		pk11_attr_ulong(CKA_CLASS, CKO_PUBLIC_KEY) <<
-		pk11_attr_bool(CKA_TOKEN, true) <<
-		pk11_attr_bool(CKA_PRIVATE, false);
+		pk11_attr_bool(CKA_TOKEN, true);
 
 	priv_atts << label << id <<
 		pk11_attr_ulong(CKA_CLASS, CKO_PRIVATE_KEY) <<
@@ -870,7 +869,8 @@ pk11_attr_data pkcs11::generateKey(QString name, unsigned long mech,
 		priv_atts << pk11_attr_bool(CKA_SIGN, true) <<
 			pk11_attr_bool(CKA_EXTRACTABLE, false);
 	} else {
-		pub_atts << pk11_attr_bool(CKA_ENCRYPT, true) <<
+		pub_atts << pk11_attr_bool(CKA_PRIVATE, false) <<
+			pk11_attr_bool(CKA_ENCRYPT, true) <<
 			pk11_attr_bool(CKA_VERIFY, true) <<
 			pk11_attr_bool(CKA_WRAP, true);
 		priv_atts << pk11_attr_bool(CKA_DECRYPT, true) <<

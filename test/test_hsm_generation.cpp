@@ -75,12 +75,14 @@ private slots:
 		QCOMPARE(trace.generatedPublic.value(CKA_VERIFY), bytes(CK_BBOOL(CK_TRUE)));
 		QCOMPARE(trace.generatedPrivate.value(CKA_SIGN), bytes(CK_BBOOL(CK_TRUE)));
 		if (profile == Hsm) {
+			QVERIFY(!trace.generatedPublic.contains(CKA_PRIVATE));
 			QCOMPARE(trace.generatedPrivate.value(CKA_EXTRACTABLE), bytes(CK_BBOOL(CK_FALSE)));
 			for (auto attr : {CKA_ENCRYPT, CKA_WRAP})
 				QVERIFY(!trace.generatedPublic.contains(attr));
 			for (auto attr : {CKA_DECRYPT, CKA_UNWRAP})
 				QVERIFY(!trace.generatedPrivate.contains(attr));
 		} else {
+			QCOMPARE(trace.generatedPublic.value(CKA_PRIVATE), bytes(CK_BBOOL(CK_FALSE)));
 			QCOMPARE(trace.generatedPublic.value(CKA_ENCRYPT), bytes(CK_BBOOL(CK_TRUE)));
 			QCOMPARE(trace.generatedPublic.value(CKA_WRAP), bytes(CK_BBOOL(CK_TRUE)));
 			QCOMPARE(trace.generatedPrivate.value(CKA_DECRYPT), bytes(CK_BBOOL(CK_TRUE)));
