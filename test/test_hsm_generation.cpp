@@ -31,25 +31,30 @@ private slots:
 	void generationTemplate_data()
 	{
 		QTest::addColumn<int>("profile");
-		QTest::newRow("yubihsm-rsa") << int(Hsm);
-		QTest::newRow("yubikey-piv-rsa") << int(Piv);
-		QTest::newRow("generic-rsa") << int(Generic);
+		QTest::addColumn<bool>("otherModule");
+		QTest::newRow("yubihsm-rsa") << int(Hsm) << false;
+		QTest::newRow("same-model-other-module") << int(Hsm) << true;
+		QTest::newRow("yubikey-piv-rsa") << int(Piv) << false;
+		QTest::newRow("generic-rsa") << int(Generic) << false;
 	}
 	void generationTemplate()
 	{
 		QFETCH(int, profile);
+		QFETCH(bool, otherModule);
+		const bool hsm = profile == Hsm && !otherModule;
 		device = {};
 		trace = {};
 		device.profile = Profile(profile);
+		device.fault = otherModule ? WrongModule : None;
 		device.expectedRw = true;
-		device.expectedRole = profile == Piv ? CKU_SO : CKU_USER;
+		device.expectedRole = profile == Piv || otherModule ? CKU_SO : CKU_USER;
 		device.allowGenerate = true;
 		pk11_attr_data id(CKA_ID, nativeId);
 		{
 			pkcs11 session;
 			session.startSession(slotid(&module, primary), true);
 			QVERIFY(session.tokenLoginForModification());
-			if (profile == Hsm) {
+			if (hsm) {
 				id = session.findUniqueHsmId();
 				QCOMPARE(id.getData().size(), 2);
 				QCOMPARE(trace.publicQueries, 1);
@@ -74,7 +79,7 @@ private slots:
 		QCOMPARE(trace.generatedPrivate.value(CKA_SENSITIVE), bytes(CK_BBOOL(CK_TRUE)));
 		QCOMPARE(trace.generatedPublic.value(CKA_VERIFY), bytes(CK_BBOOL(CK_TRUE)));
 		QCOMPARE(trace.generatedPrivate.value(CKA_SIGN), bytes(CK_BBOOL(CK_TRUE)));
-		if (profile == Hsm) {
+		if (hsm) {
 			QVERIFY(!trace.generatedPublic.contains(CKA_PRIVATE));
 			QCOMPARE(trace.generatedPrivate.value(CKA_EXTRACTABLE), bytes(CK_BBOOL(CK_FALSE)));
 			for (auto attr : {CKA_ENCRYPT, CKA_WRAP})
@@ -247,13 +252,22 @@ private slots:
 		QVERIFY(device.sessions.isEmpty());
 	}
 
+	void genericGenerationKeepsLegacyPath_data()
+	{
+		QTest::addColumn<bool>("otherModule");
+		QTest::newRow("generic-token") << false;
+		QTest::newRow("same-model-other-module") << true;
+	}
 	void genericGenerationKeepsLegacyPath()
 	{
+		QFETCH(bool, otherModule);
 		const auto key = HsmKeys::generate(false);
 		QVERIFY(key);
 		device = {};
 		trace = {};
-		device.profile = Generic;
+		device.profile = otherModule ? Hsm : Generic;
+		device.fault = otherModule ? WrongModule : None;
+		device.expectedRole = otherModule ? CKU_SO : CKU_USER;
 		device.hidePublic = device.strictFilters = false;
 		device.expectedRw = true;
 		device.allowGenerate = true;
@@ -267,6 +281,7 @@ private slots:
 			QFAIL(qPrintable(err.getString()));
 		}
 		QCOMPARE(trace.generations, 1);
+		QCOMPARE(trace.loginRole, device.expectedRole);
 		QCOMPARE(trace.generatedPrivate.value(CKA_UNWRAP), bytes(CK_BBOOL(CK_TRUE)));
 		QCOMPARE(trace.publicQueries, 2);
 		QCOMPARE(trace.privateQueries, 0);
