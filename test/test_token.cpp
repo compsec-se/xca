@@ -6,6 +6,7 @@
 #include <QLabel>
 #include <QPushButton>
 #include <QRegularExpression>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
@@ -1400,6 +1401,54 @@ private slots:
 			QCOMPARE(retry.certificates, 2);
 			QCOMPARE(calls.sessions, 0);
 		}
+	}
+
+	void certificateKeyMismatch()
+	{
+		pkcs11_lib module(MOCK_PKCS11);
+		QVERIFY(module.isLoaded());
+		installMock(module.ptr());
+		calls = {};
+		auto *keys = Database.model<db_key>();
+		auto *card = dynamic_cast<CopyFixture *>(keys->insert(new CopyFixture));
+		QVERIFY(card);
+		auto cleanup = qScopeGuard([&] { keys->deletePKI(keys->index(card)); });
+		QVERIFY(card->isToken());
+		CopyFixture unrelated;
+		pki_x509 cert("unrelated certificate");
+		cert.setPubKey(&unrelated);
+		cert.setRefKey(card);
+		QCOMPARE(cert.getRefKey(), static_cast<pki_key *>(card));
+
+		bool rejected = false;
+		try {
+			cert.store_token(false);
+		} catch (const errorEx &err) {
+			rejected = err.getString().contains("does not match the associated token key");
+		}
+		QVERIFY(rejected);
+		QCOMPARE(calls.sessions, 0);
+		QCOMPARE(calls.login, 0);
+		QCOMPARE(calls.create, 0);
+
+		cert.setPubKey(card);
+		try {
+			cert.store_token(false);
+		} catch (const errorEx &err) {
+			QFAIL(qPrintable(err.getString()));
+		}
+		QCOMPARE(calls.sessions, 0);
+
+		pki_x509 missingKey("missing public key");
+		missingKey.setRefKey(card);
+		rejected = false;
+		try {
+			missingKey.store_token(false);
+		} catch (const errorEx &err) {
+			rejected = err.getString().contains("does not match the associated token key");
+		}
+		QVERIFY(rejected);
+		QCOMPARE(calls.sessions, 0);
 	}
 };
 
