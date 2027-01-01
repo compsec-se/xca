@@ -12,6 +12,7 @@
 #include "lib/func.h"
 #include "lib/pass_info.h"
 #include "lib/pkcs11.h"
+#include "MockPkcs11.h"
 
 char segv_data[1024];
 
@@ -171,7 +172,7 @@ void installMock(CK_FUNCTION_LIST *f)
 
 class TokenKey
 {
-	pkcs11_lib module{MOCK_PKCS11};
+	MockPkcs11 module;
 	std::unique_ptr<pkcs11> owner;
 	std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> publicKey{nullptr, EVP_PKEY_free};
 	std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> privateKey{nullptr, EVP_PKEY_free};

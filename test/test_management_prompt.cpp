@@ -5,6 +5,7 @@
 
 #include "lib/PwDialogCore.h"
 #include "lib/pkcs11.h"
+#include "MockPkcs11.h"
 
 char segv_data[1024];
 
@@ -162,7 +163,7 @@ private slots:
 		QFETCH(qulonglong, role);
 		state.provider = Provider(provider);
 		state.expected = prompt->supplied;
-		pkcs11_lib module(MOCK_PKCS11);
+		MockPkcs11 module;
 		QVERIFY(module.isLoaded());
 		installMock(module.ptr());
 		{
@@ -202,7 +203,7 @@ private slots:
 		QFETCH(QByteArray, credential);
 		prompt->supplied = credential;
 		state.expected = credential;
-		pkcs11_lib module(MOCK_PKCS11);
+		MockPkcs11 module;
 		QVERIFY(module.isLoaded());
 		installMock(module.ptr());
 		{
@@ -219,7 +220,7 @@ private slots:
 	void ordinaryLoginPrompt()
 	{
 		state.expected = prompt->supplied;
-		pkcs11_lib module(MOCK_PKCS11);
+		MockPkcs11 module;
 		QVERIFY(module.isLoaded());
 		installMock(module.ptr());
 		{
@@ -236,7 +237,7 @@ private slots:
 	void directSoLoginKeepsGenericPrompt()
 	{
 		state.expected = prompt->supplied;
-		pkcs11_lib module(MOCK_PKCS11);
+		MockPkcs11 module;
 		QVERIFY(module.isLoaded());
 		installMock(module.ptr());
 		{
@@ -267,7 +268,7 @@ private slots:
 		prompt->accept = accept;
 		state.expected = prompt->supplied;
 		state.loginResult = CK_RV(result);
-		pkcs11_lib module(MOCK_PKCS11);
+		MockPkcs11 module;
 		QVERIFY(module.isLoaded());
 		installMock(module.ptr());
 		bool returned = false;
@@ -293,7 +294,7 @@ private slots:
 	void protectedAuthentication()
 	{
 		state.protectedPath = true;
-		pkcs11_lib module(MOCK_PKCS11);
+		MockPkcs11 module;
 		QVERIFY(module.isLoaded());
 		installMock(module.ptr());
 		{
@@ -312,7 +313,7 @@ private slots:
 	{
 		state.initialState = CKS_RW_USER_FUNCTIONS;
 		state.expected = prompt->supplied;
-		pkcs11_lib module(MOCK_PKCS11);
+		MockPkcs11 module;
 		QVERIFY(module.isLoaded());
 		installMock(module.ptr());
 		{
@@ -330,7 +331,7 @@ private slots:
 	{
 		prompt->supplied = "synthetic-secret-marker";
 		state.expected = prompt->supplied;
-		pkcs11_lib module(MOCK_PKCS11);
+		MockPkcs11 module;
 		QVERIFY(module.isLoaded());
 		installMock(module.ptr());
 		bool accepted = false;

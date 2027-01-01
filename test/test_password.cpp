@@ -9,6 +9,7 @@
 #include "lib/pki_multi.h"
 #include "lib/pki_evp.h"
 #include "lib/pkcs11.h"
+#include "MockPkcs11.h"
 
 char segv_data[1024];
 int read_cmdline(int, char **, bool, pki_multi **);
@@ -133,7 +134,7 @@ private slots:
 	{
 		QFETCH(bool, so);
 		QFETCH(bool, accept);
-		pkcs11_lib module(MOCK_PKCS11);
+		MockPkcs11 module;
 		QVERIFY(module.isLoaded());
 		installMock(module.ptr());
 		PwDialogCore::cmdline_passwd = dbMarker;
@@ -158,7 +159,7 @@ private slots:
 #ifdef Q_OS_WIN32
 	void noConsolePinHandler()
 	{
-		pkcs11_lib module(MOCK_PKCS11);
+		MockPkcs11 module;
 		QVERIFY(module.isLoaded());
 		installMock(module.ptr());
 		PwDialogCore::cmdline_passwd = dbMarker;

@@ -18,6 +18,7 @@
 #include "lib/pki_scard.h"
 #include "widgets/XcaWarning.h"
 #include "PwDialogMock.h"
+#include "MockPkcs11.h"
 
 #include <memory>
 #include <QPointer>
@@ -528,7 +529,7 @@ private slots:
 	{
 		QFETCH(bool, certificate);
 		QFETCH(DeleteCase, scenario);
-		pkcs11_lib module(MOCK_PKCS11);
+		MockPkcs11 module;
 		QVERIFY(module.isLoaded());
 		setupDeletion(module.ptr(), scenario);
 
@@ -602,7 +603,7 @@ private slots:
 		QFETCH(bool, certificate);
 		QFETCH(DeleteAction, action);
 		QFETCH(bool, authorized);
-		pkcs11_lib module(MOCK_PKCS11);
+		MockPkcs11 module;
 		QVERIFY(module.isLoaded());
 		setupDeletion(module.ptr(), DeleteCase::Success);
 		// The fixed-ID mock supports a session already logged in as SO.
@@ -688,7 +689,7 @@ private slots:
 		QFETCH(QString, name);
 		QFETCH(QString, id);
 		QFETCH(QString, entry);
-		pkcs11_lib module(MOCK_PKCS11);
+		MockPkcs11 module;
 		QVERIFY(module.isLoaded());
 		setupDeletion(module.ptr(), DeleteCase::Success);
 		auto &info = removal.token;
@@ -751,7 +752,7 @@ private slots:
 	{
 		QFETCH(bool, interactive);
 		QFETCH(bool, approveFirst);
-		pkcs11_lib module(MOCK_PKCS11);
+		MockPkcs11 module;
 		QVERIFY(module.isLoaded());
 		setupDeletion(module.ptr(), DeleteCase::Success);
 		ImportMulti dialog(nullptr);
@@ -885,7 +886,7 @@ private slots:
 		QFETCH(bool, copy);
 		QFETCH(bool, authorized);
 		QFETCH(SlotChoice, choice);
-		pkcs11_lib module(MOCK_PKCS11);
+		MockPkcs11 module;
 		QVERIFY(module.isLoaded());
 		installMock(module.ptr());
 		calls = {};
@@ -1003,7 +1004,7 @@ private slots:
 	void slotDialog()
 	{
 		QFETCH(DialogAction, action);
-		pkcs11_lib module(MOCK_PKCS11);
+		MockPkcs11 module;
 		QVERIFY(module.isLoaded());
 		installMock(module.ptr());
 		calls = {};
@@ -1074,7 +1075,7 @@ private slots:
 
 	void binaryId()
 	{
-		pkcs11_lib module(MOCK_PKCS11);
+		MockPkcs11 module;
 		QVERIFY(module.isLoaded());
 		installMock(module.ptr());
 		calls = {};
@@ -1130,7 +1131,7 @@ private slots:
 		QFETCH(Scenario, scenario);
 		QFETCH(QString, error);
 		QFETCH(bool, login);
-		pkcs11_lib module(MOCK_PKCS11);
+		MockPkcs11 module;
 		QVERIFY(module.isLoaded());
 		installMock(module.ptr());
 		calls = {};
@@ -1198,7 +1199,7 @@ private slots:
 
 	void copyRequiresDuplicateCheck()
 	{
-		pkcs11_lib module(MOCK_PKCS11);
+		MockPkcs11 module;
 		QVERIFY(module.isLoaded());
 		installMock(module.ptr());
 		calls = {};
@@ -1233,7 +1234,7 @@ private slots:
 	void refreshDestination()
 	{
 		QFETCH(bool, copy);
-		pkcs11_lib module(MOCK_PKCS11);
+		MockPkcs11 module;
 		QVERIFY(module.isLoaded());
 		installMock(module.ptr());
 		calls = {};
@@ -1335,7 +1336,7 @@ private slots:
 		QFETCH(Scenario, scenario);
 		QFETCH(QString, keyState);
 		QFETCH(QString, certificateState);
-		pkcs11_lib module(MOCK_PKCS11);
+		MockPkcs11 module;
 		QVERIFY(module.isLoaded());
 		installMock(module.ptr());
 		calls = {};
@@ -1409,7 +1410,7 @@ private slots:
 
 	void failedSearchEndsFindOperation()
 	{
-		pkcs11_lib module(MOCK_PKCS11);
+		MockPkcs11 module;
 		QVERIFY(module.isLoaded());
 		installMock(module.ptr());
 		calls = {};
@@ -1446,7 +1447,7 @@ private slots:
 	void observeDestination()
 	{
 		QFETCH(Scenario, scenario);
-		pkcs11_lib module(MOCK_PKCS11);
+		MockPkcs11 module;
 		QVERIFY(module.isLoaded());
 		installMock(module.ptr());
 		calls = {};
@@ -1509,7 +1510,7 @@ private slots:
 
 	void certificateKeyMismatch()
 	{
-		pkcs11_lib module(MOCK_PKCS11);
+		MockPkcs11 module;
 		QVERIFY(module.isLoaded());
 		installMock(module.ptr());
 		calls = {};

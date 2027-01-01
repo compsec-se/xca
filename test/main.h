@@ -53,6 +53,8 @@ class test_main: public QObject
 	void compareKeys();
 	void csrSigning();
 	void csrSignatureMismatch();
+	void tokenOperation_data();
+	void tokenOperation();
 
   public:
 	template <class T> static T *findWindow(const QString &name)

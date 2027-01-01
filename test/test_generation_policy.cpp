@@ -7,6 +7,7 @@
 #include "lib/pki_key.h"
 #include "lib/pki_scard.h"
 #include "lib/pkcs11.h"
+#include "MockPkcs11.h"
 #include "lib/ykcs11_policy.h"
 
 char segv_data[1024];
@@ -177,7 +178,7 @@ private slots:
 	{
 		QFETCH(int, provider);
 		trace.provider = Provider(provider);
-		pkcs11_lib module(MOCK_PKCS11);
+		MockPkcs11 module;
 		QVERIFY(module.isLoaded());
 		installMock(module.ptr());
 		const QString error = attempt(module, {});
@@ -195,7 +196,7 @@ private slots:
 	void policyPreflightPrecedesSessionAndLogin()
 	{
 		trace.provider = Provider::Generic;
-		pkcs11_lib module(MOCK_PKCS11);
+		MockPkcs11 module;
 		QVERIFY(module.isLoaded());
 		installMock(module.ptr());
 		keyjob job("RSA:3072");
@@ -216,7 +217,7 @@ private slots:
 
 	void invalidPolicyPrecedesSessionAndLogin()
 	{
-		pkcs11_lib module(MOCK_PKCS11);
+		MockPkcs11 module;
 		QVERIFY(module.isLoaded());
 		installMock(module.ptr());
 		keyjob job("RSA:3072");
@@ -260,7 +261,7 @@ private slots:
 			policy.touch = Ykcs11GenerationPolicy::Touch::Cached;
 		else
 			policy.pin = Ykcs11GenerationPolicy::Pin::Once;
-		pkcs11_lib module(MOCK_PKCS11);
+		MockPkcs11 module;
 		QVERIFY(module.isLoaded());
 		installMock(module.ptr());
 		const QString error = attempt(module, policy);
@@ -289,7 +290,7 @@ private slots:
 		QFETCH(int, minor);
 		QFETCH(bool, cachedTouch);
 		trace.firmwareVersion = {CK_BYTE(major), CK_BYTE(minor)};
-		pkcs11_lib module(MOCK_PKCS11);
+		MockPkcs11 module;
 		QVERIFY(module.isLoaded());
 		installMock(module.ptr());
 		keyjob job("RSA:3072");
@@ -332,7 +333,7 @@ private slots:
 		policy.pin = static_cast<Ykcs11GenerationPolicy::Pin>(pin);
 		policy.touch = static_cast<Ykcs11GenerationPolicy::Touch>(touch);
 		QVERIFY(policy.explicitPolicy());
-		pkcs11_lib module(MOCK_PKCS11);
+		MockPkcs11 module;
 		QVERIFY(module.isLoaded());
 		installMock(module.ptr());
 		const QString error = attempt(module, policy);
@@ -364,7 +365,7 @@ private slots:
 		trace.provider = Provider(provider);
 		Ykcs11GenerationPolicy policy;
 		policy.pin = Ykcs11GenerationPolicy::Pin::Once;
-		pkcs11_lib module(MOCK_PKCS11);
+		MockPkcs11 module;
 		QVERIFY(module.isLoaded());
 		installMock(module.ptr());
 		const QString error = attempt(module, policy);
@@ -386,7 +387,7 @@ private slots:
 		trace.generationResult = CK_RV(result);
 		Ykcs11GenerationPolicy policy;
 		policy.pin = Ykcs11GenerationPolicy::Pin::Always;
-		pkcs11_lib module(MOCK_PKCS11);
+		MockPkcs11 module;
 		QVERIFY(module.isLoaded());
 		installMock(module.ptr());
 		const QString error = attempt(module, policy);
