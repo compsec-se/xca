@@ -64,6 +64,7 @@ if(BUILD_TESTING)
 
   set_tests_properties(test_hsm_signing test_hsm_generation PROPERTIES TIMEOUT 90)
   set_tests_properties(test_cli_status test_issuance PROPERTIES TIMEOUT 150)
+  target_sources(test_token PRIVATE img/imgres.qrc)
   target_sources(test_issuance PRIVATE img/imgres.qrc ${UI_FILES})
   add_dependencies(test_issuance ${CMAKE_PROJECT_NAME})
   target_compile_definitions(test_issuance PRIVATE XCA_PROGRAM="$<TARGET_FILE:${CMAKE_PROJECT_NAME}>")

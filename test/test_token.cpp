@@ -3,6 +3,7 @@
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QIcon>
 #include <QLabel>
 #include <QPushButton>
 #include <QRegularExpression>
@@ -62,7 +63,7 @@ static struct {
 	Scenario scenario;
 	QList<MockObject> objects;
 	QList<CK_OBJECT_HANDLE> matches;
-	int searches;
+	int searches, classSearches;
 	bool active, checkId;
 	int certificateLookups, certificateTypedLookups;
 	QList<QByteArray> certificateValues;
@@ -90,7 +91,7 @@ static void installMock(CK_FUNCTION_LIST *f)
 			return CKR_TOKEN_NOT_PRESENT;
 		if ((calls.scenario == TokenChanged && calls.login) ||
 		    calls.scenario == WrongToken ||
-		    (calls.scenario == ChangedDuringSearch && calls.searches))
+		    (calls.scenario == ChangedDuringSearch && (calls.searches || calls.classSearches)))
 			info->serialNumber[0] = '2';
 		if (!calls.fixedIds)
 			return CKR_OK;
@@ -161,6 +162,9 @@ static void installMock(CK_FUNCTION_LIST *f)
 		if (calls.active)
 			return CKR_OPERATION_ACTIVE;
 		const QByteArray id = keyId(attrs, count);
+		const bool byClass = count == 1 && attrs[0].type == CKA_CLASS;
+		if (byClass)
+			++calls.classSearches;
 		calls.checkId = !id.isEmpty();
 		if (calls.checkId) {
 			calls.searches++;
@@ -172,7 +176,7 @@ static void installMock(CK_FUNCTION_LIST *f)
 		calls.matches.clear();
 		for (int index = 0; index < calls.objects.size(); ++index) {
 			const auto &obj = calls.objects.at(index);
-			if (obj.slot != session || obj.id != id)
+			if (obj.slot != session || (!byClass && obj.id != id))
 				continue;
 			bool match = true;
 			for (CK_ULONG i = 0; i < count; ++i) {
@@ -238,6 +242,15 @@ static void installMock(CK_FUNCTION_LIST *f)
 			return CKR_OBJECT_HANDLE_INVALID;
 		if (count != 1 || calls.scenario == AttributeError)
 			return CKR_ATTRIBUTE_TYPE_INVALID;
+		if (attr->type == CKA_ID) {
+			const CK_ULONG size = obj.id.size();
+			if (attr->pValue && attr->ulValueLen < size)
+				return CKR_BUFFER_TOO_SMALL;
+			if (attr->pValue)
+				std::memcpy(attr->pValue, obj.id.constData(), size);
+			attr->ulValueLen = size;
+			return CKR_OK;
+		}
 		auto read = [attr](auto value) -> CK_RV {
 			if (attr->pValue && attr->ulValueLen < sizeof(value))
 				return CKR_BUFFER_TOO_SMALL;
@@ -1222,6 +1235,124 @@ private slots:
 		QCOMPARE(calls.login, 0);
 		QCOMPARE(calls.create, 0);
 		QCOMPARE(calls.sessions, 0);
+	}
+
+	void slotOverview_data()
+	{
+		QTest::addColumn<bool>("copy");
+		QTest::addColumn<bool>("shortList");
+		QTest::addColumn<Scenario>("scenario");
+		QTest::newRow("four-slots") << false << true << Empty;
+		QTest::newRow("retired-slots") << false << false << Empty;
+		QTest::newRow("copy") << true << false << Empty;
+		QTest::newRow("read-only-session-denied") << false << false << OpenError;
+		QTest::newRow("unreadable-id") << false << false << AttributeError;
+		QTest::newRow("changed-token") << false << false << ChangedDuringSearch;
+	}
+
+	void slotOverview()
+	{
+		QFETCH(bool, copy);
+		QFETCH(bool, shortList);
+		QFETCH(Scenario, scenario);
+		MockPkcs11 module;
+		installMock(module.ptr());
+		calls = {};
+		calls.fixedIds = true;
+		calls.shortList = shortList;
+		calls.scenario = scenario;
+		calls.objects = {{CKO_PUBLIC_KEY, QByteArray(1, 1)},
+				 {CKO_PRIVATE_KEY, QByteArray(1, 2)},
+				 {CKO_CERTIFICATE, QByteArray(1, 3), 1, false},
+				 {CKO_PUBLIC_KEY, QByteArray::fromHex("0004")},
+				 {CKO_PRIVATE_KEY, QByteArray(1, 4), 2},
+				 {CKO_PUBLIC_KEY, QByteArray(1, 5)},
+				 {CKO_CERTIFICATE, QByteArray(1, 5)}};
+		passwords->setExpectations({});
+		bool shown = false;
+		QObject observer;
+		QTimer::singleShot(0, &observer, [&]() {
+			auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+			QVERIFY(dialog);
+			QTimer::singleShot(0, dialog, &QDialog::reject);
+			auto *box = dialog->findChild<QComboBox *>("tokenBox");
+			auto *buttons = dialog->findChild<QDialogButtonBox *>();
+			auto *refresh = dialog->findChild<QPushButton *>("refreshDestination");
+			QVERIFY(box && buttons && refresh);
+			QVERIFY(!buttons->button(QDialogButtonBox::Ok)->isEnabled());
+			QCOMPARE(box->currentIndex(), 0);
+			QCOMPARE(box->count(), shortList ? 5 : 25);
+			QCOMPARE(calls.readOnly, copy ? 2 : 1);
+			QCOMPARE(calls.sessions, 0);
+			QVERIFY(!calls.active);
+			auto status = [box](int i) {
+				return box->itemData(i, Qt::ToolTipRole).toString().toLower();
+			};
+			for (int i = 1; i < box->count(); ++i) {
+				QCOMPARE(box->itemData(i).toByteArray(), QByteArray(1, char(i)));
+				QVERIFY(!status(i).isEmpty());
+				QCOMPARE(box->itemData(i, Qt::AccessibleDescriptionRole).toString().toLower(),
+						status(i));
+				QVERIFY(!status(i).contains(QRegularExpression("\\b(free|empty|available)\\b")));
+				if (scenario != Empty)
+					QVERIFY(status(i).contains("unknown"));
+			}
+			if (scenario == Empty) {
+				QCOMPARE(calls.classSearches, 3);
+				QCOMPARE(calls.searches, 0);
+				QVERIFY(status(1).contains("public"));
+				QVERIFY(status(2).contains("private"));
+				QVERIFY(status(3).contains("certificate"));
+				QVERIFY(status(4).contains("no visible"));
+				for (int i = 1; i <= 3; ++i)
+					QVERIFY(!box->itemIcon(i).pixmap(16, 16).isNull());
+				QVERIFY(box->itemIcon(4).isNull());
+				if (!shortList) {
+					QVERIFY(status(5).contains("public") && status(5).contains("certificate"));
+					QVERIFY(status(24).contains("no visible"));
+				}
+				box->setCurrentIndex(4);
+				calls.objects.append(MockObject{CKO_PRIVATE_KEY, QByteArray(1, 4)});
+				refresh->click();
+				QVERIFY(status(4).contains("private"));
+				QVERIFY(!box->itemIcon(4).isNull());
+				calls.scenario = FindError;
+				refresh->click();
+				QVERIFY(status(4).contains("unknown"));
+				QVERIFY(!status(4).contains("private"));
+				calls.objects.clear();
+				calls.scenario = Empty;
+				refresh->click();
+				QVERIFY(status(4).contains("no visible"));
+				QVERIFY(box->itemIcon(4).isNull());
+				QCOMPARE(box->currentData().toByteArray(), QByteArray(1, 4));
+			}
+			shown = true;
+		});
+		keyjob job("RSA:3072");
+		job.slot = slotid(&module, 1);
+		if (copy) {
+			CopyFixture card;
+			QVERIFY(card.getPubKey());
+			try {
+				card.store_token(job.slot, card.getPubKey());
+				QFAIL("Cancelled copy returned successfully");
+			} catch (const errorEx &err) {
+				QVERIFY(err.isEmpty());
+			}
+		} else {
+			QVERIFY(!Database.model<db_key>()->newKey(job, "overview"));
+		}
+		QVERIFY(shown);
+		QCOMPARE(calls.sessions, 0);
+		QVERIFY(!calls.active);
+		QCOMPARE(calls.readWrite, 0);
+		QCOMPARE(calls.random, 0);
+		QCOMPARE(passwords->expect_idx, 0);
+		QCOMPARE(calls.login, 0);
+		QCOMPARE(calls.generate, 0);
+		QCOMPARE(calls.create, 0);
+		QCOMPARE(calls.destroy, 0);
 	}
 
 	void refreshDestination_data()
