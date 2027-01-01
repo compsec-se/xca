@@ -25,6 +25,7 @@
 #include <QMap>
 #include <QPushButton>
 #include <QSharedPointer>
+#include <QStyledItemDelegate>
 #include <QThread>
 
 #include <openssl/ec.h>
@@ -748,6 +749,23 @@ static QString certificateVisibility(const pkcs11::DestinationInfo &info)
 }
 
 namespace {
+// Keep the status in the popup separate from the destination name used
+// by the write-time check. Reserve the icon column even for undecorated rows.
+class SlotDelegate : public QStyledItemDelegate
+{
+public:
+	using QStyledItemDelegate::QStyledItemDelegate;
+
+	void initStyleOption(QStyleOptionViewItem *option, const QModelIndex &index) const override
+	{
+		QStyledItemDelegate::initStyleOption(option, index);
+		option->features |= QStyleOptionViewItem::HasDecoration;
+		QString status = index.data(Qt::ToolTipRole).toString();
+		if (!status.isEmpty())
+			option->text += status.prepend('\n').replace('\n', QChar::LineSeparator);
+	}
+};
+
 struct SlotSummary {
 	bool known = false;
 	bool publicKey = false;
@@ -810,7 +828,7 @@ void setSlotSummary(QComboBox *box, int index, const SlotSummary &row)
 		if (row.certificate)
 			lines << pki_scard::tr("Visible certificate");
 		if (row.publicKey || row.privateKey)
-			icon = QIcon(":/keyIco");
+			icon = QIcon(":/keyImg");
 		else if (row.certificate)
 			icon = QIcon(":/certImg");
 		else
@@ -838,6 +856,8 @@ pki_scard::KeyDestination pki_scard::select_id(const pkcs11 &p11,
 	ui.TextLabel6->setText(tr("Key destination"));
 	ui.TextLabel1->setTextFormat(Qt::PlainText);
 	ui.TextLabel1->setText(ti.displayName());
+	ui.tokenBox->setIconSize(QSize(26, 18));
+	ui.tokenBox->setItemDelegate(new SlotDelegate(ui.tokenBox));
 	ui.tokenBox->setAccessibleName(tr("Key slot"));
 	ui.tokenBox->addItem(tr("Select a key slot"));
 	for (const auto &item : ids)
@@ -864,8 +884,7 @@ pki_scard::KeyDestination pki_scard::select_id(const pkcs11 &p11,
 		label->setTextFormat(Qt::PlainText);
 		ui.verticalLayout->insertWidget(row++, label);
 	}
-	auto *hint = new QLabel(tr("Icons indicate visible keys, certificates or unknown status. "
-				"Some objects may be hidden until login. "
+	auto *hint = new QLabel(tr("Some objects may be hidden until login. "
 				"XCA checks again before writing."), &dialog);
 	hint->setWordWrap(true);
 	ui.verticalLayout->insertWidget(row, hint);
