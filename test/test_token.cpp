@@ -10,6 +10,7 @@
 #include "lib/pki_scard.h"
 #include "lib/XcaWarningCore.h"
 #include "main.h"
+#include "MockPkcs11.h"
 
 enum SlotChoice { AutomaticId, RejectSlot, Confirm9a, Confirm82 };
 Q_DECLARE_METATYPE(SlotChoice)
@@ -31,9 +32,6 @@ static QByteArray keyId(CK_ATTRIBUTE_PTR attrs, CK_ULONG count)
 
 static void installMock(CK_FUNCTION_LIST *f)
 {
-	f->version = { 2, 40 };
-	f->C_Initialize = [](void *) -> CK_RV { return CKR_OK; };
-	f->C_Finalize = f->C_Initialize;
 	f->C_GetTokenInfo = [](CK_SLOT_ID, CK_TOKEN_INFO *info) -> CK_RV {
 		*info = {};
 		if (!calls.fixedIds)
@@ -94,22 +92,6 @@ static void installMock(CK_FUNCTION_LIST *f)
 	};
 }
 
-class MockPkcs11 : public pkcs11_lib
-{
-	mutable CK_FUNCTION_LIST functions{};
-
-public:
-	MockPkcs11()
-	{
-		installMock(&functions);
-	}
-
-	CK_FUNCTION_LIST *ptr() const override
-	{
-		return &functions;
-	}
-};
-
 class Notifications : public xcaWarningCore
 {
 public:
@@ -157,6 +139,7 @@ void test_main::tokenOperation()
 	Notifications *messages = new Notifications;
 	xcaWarning::setGui(messages);
 	MockPkcs11 module;
+	installMock(module.ptr());
 	QVERIFY(module.isLoaded());
 	calls = {};
 	calls.authorized = authorized;
