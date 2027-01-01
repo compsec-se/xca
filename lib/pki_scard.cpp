@@ -19,10 +19,13 @@
 #include "XcaWarningCore.h"
 #include "ui_SelectToken.h"
 
-#include <QThread>
+#include <QComboBox>
 #include <QFileInfo>
+#include <QIcon>
+#include <QMap>
 #include <QPushButton>
 #include <QSharedPointer>
+#include <QThread>
 
 #include <openssl/ec.h>
 #include <openssl/bn.h>
@@ -744,6 +747,82 @@ static QString certificateVisibility(const pkcs11::DestinationInfo &info)
 	return lines.join('\n');
 }
 
+namespace {
+struct SlotSummary {
+	bool known = false;
+	bool publicKey = false;
+	bool privateKey = false;
+	bool certificate = false;
+};
+
+// Inspect the three relevant classes once, independent of the number of slots.
+// The list is advisory. Selection and authorization always query the ID again.
+QMap<QByteArray, SlotSummary> slotOverview(const slotid &slot, const tkInfo &token,
+						const QList<tkInfo::FixedId> &ids)
+{
+	QMap<QByteArray, SlotSummary> rows;
+	pkcs11 preview;
+	try {
+		preview.startSession(slot, false);
+		if (!token.sameToken(preview.tokenInfo()))
+			return {};
+		for (const auto &item : ids)
+			rows[item.id].known = true;
+		for (auto type : {CKO_PUBLIC_KEY, CKO_PRIVATE_KEY, CKO_CERTIFICATE}) {
+			pk11_attlist attrs(pk11_attr_ulong(CKA_CLASS, type));
+			for (auto object : preview.objectList(attrs)) {
+				if (!slot.p11()->C_GetAttributeValue)
+					return {};
+				pk11_attr_data id(CKA_ID);
+				preview.loadAttribute(id, object);
+				auto row = rows.find(id.getData());
+				if (row == rows.end())
+					continue;
+				if (type == CKO_PUBLIC_KEY)
+					row->publicKey = true;
+				else if (type == CKO_PRIVATE_KEY)
+					row->privateKey = true;
+				else
+					row->certificate = true;
+			}
+		}
+		if (!token.sameToken(preview.tokenInfo()))
+			return {};
+	} catch (const errorEx &) {
+		// An incomplete inventory cannot establish absence for any slot.
+		return {};
+	}
+	return rows;
+}
+
+void setSlotSummary(QComboBox *box, int index, const SlotSummary &row)
+{
+	QStringList lines;
+	QIcon icon;
+	if (!row.known) {
+		lines << pki_scard::tr("Slot status unknown");
+		icon = QIcon(":/warnIco");
+	} else {
+		if (row.publicKey)
+			lines << pki_scard::tr("Visible public key");
+		if (row.privateKey)
+			lines << pki_scard::tr("Visible private key");
+		if (row.certificate)
+			lines << pki_scard::tr("Visible certificate");
+		if (row.publicKey || row.privateKey)
+			icon = QIcon(":/keyIco");
+		else if (row.certificate)
+			icon = QIcon(":/certImg");
+		else
+			lines << pki_scard::tr("No visible keys or certificates");
+	}
+	const QString description = lines.join('\n');
+	box->setItemIcon(index, icon);
+	box->setItemData(index, description, Qt::ToolTipRole);
+	box->setItemData(index, description, Qt::AccessibleDescriptionRole);
+}
+}
+
 pki_scard::KeyDestination pki_scard::select_id(const pkcs11 &p11,
 					const slotid &slot, const tkInfo &ti) const
 {
@@ -764,6 +843,12 @@ pki_scard::KeyDestination pki_scard::select_id(const pkcs11 &p11,
 	for (const auto &item : ids)
 		ui.tokenBox->addItem(tr("%1 (CKA_ID %2)").arg(item.name,
 			QString::fromLatin1(item.id.toHex().toUpper())), item.id);
+	auto overview = [box = ui.tokenBox, &slot, &ti, &ids]() {
+		const auto rows = slotOverview(slot, ti, ids);
+		for (int i = 1; i < box->count(); ++i)
+			setSlotSummary(box, i, rows.value(box->itemData(i).toByteArray()));
+	};
+	overview();
 	auto *context = new QLabel(&dialog);
 	context->setTextFormat(Qt::PlainText);
 	context->setAlignment(Qt::AlignCenter);
@@ -779,7 +864,8 @@ pki_scard::KeyDestination pki_scard::select_id(const pkcs11 &p11,
 		label->setTextFormat(Qt::PlainText);
 		ui.verticalLayout->insertWidget(row++, label);
 	}
-	auto *hint = new QLabel(tr("Some objects may be hidden until login. "
+	auto *hint = new QLabel(tr("Icons indicate visible keys, certificates or unknown status. "
+				"Some objects may be hidden until login. "
 				"XCA checks again before writing."), &dialog);
 	hint->setWordWrap(true);
 	ui.verticalLayout->insertWidget(row, hint);
@@ -800,10 +886,21 @@ pki_scard::KeyDestination pki_scard::select_id(const pkcs11 &p11,
 		const auto info = pkcs11::observeDestination(slot, ti, id);
 		key->setText(keyVisibility(info));
 		cert->setText(certificateVisibility(info));
+		if (info.publicKeys.count < 0 || info.privateKeys.count < 0 || info.certificates < 0) {
+			// A token change can invalidate the entire snapshot.
+			for (int i = 1; i < box->count(); ++i)
+				setSlotSummary(box, i, {});
+		} else {
+			setSlotSummary(box, box->currentIndex(), {true, info.publicKeys.count > 0,
+					info.privateKeys.count > 0, info.certificates > 0});
+		}
 	};
 	connect(ui.tokenBox, QOverload<int>::of(&QComboBox::currentIndexChanged),
 			&dialog, update);
-	connect(refresh, &QPushButton::clicked, &dialog, update);
+	connect(refresh, &QPushButton::clicked, &dialog, [overview, update]() {
+		overview();
+		update();
+	});
 	update();
 	if (dialog.exec() != QDialog::Accepted)
 		throw errorEx();

@@ -163,8 +163,12 @@ static void installMock(CK_FUNCTION_LIST *f)
 			return CKR_OPERATION_ACTIVE;
 		const QByteArray id = keyId(attrs, count);
 		const bool byClass = count == 1 && attrs[0].type == CKA_CLASS;
-		if (byClass)
+		if (byClass) {
 			++calls.classSearches;
+			// Fail after one successful class search to exercise partial results.
+			if (calls.scenario == InitError && calls.classSearches == 2)
+				return CKR_DEVICE_ERROR;
+		}
 		calls.checkId = !id.isEmpty();
 		if (calls.checkId) {
 			calls.searches++;
@@ -1247,6 +1251,7 @@ private slots:
 		QTest::newRow("copy") << true << false << Empty;
 		QTest::newRow("read-only-session-denied") << false << false << OpenError;
 		QTest::newRow("unreadable-id") << false << false << AttributeError;
+		QTest::newRow("incomplete-inventory") << false << false << InitError;
 		QTest::newRow("changed-token") << false << false << ChangedDuringSearch;
 	}
 
@@ -1283,6 +1288,8 @@ private slots:
 			QCOMPARE(box->currentIndex(), 0);
 			QCOMPARE(box->count(), shortList ? 5 : 25);
 			QCOMPARE(calls.readOnly, copy ? 2 : 1);
+			if (scenario == InitError)
+				QCOMPARE(calls.classSearches, 2);
 			QCOMPARE(calls.sessions, 0);
 			QVERIFY(!calls.active);
 			auto status = [box](int i) {
@@ -1319,11 +1326,13 @@ private slots:
 				calls.scenario = FindError;
 				refresh->click();
 				QVERIFY(status(4).contains("unknown"));
+				QVERIFY(status(1).contains("unknown"));
 				QVERIFY(!status(4).contains("private"));
 				calls.objects.clear();
 				calls.scenario = Empty;
 				refresh->click();
 				QVERIFY(status(4).contains("no visible"));
+				QVERIFY(status(1).contains("no visible"));
 				QVERIFY(box->itemIcon(4).isNull());
 				QCOMPARE(box->currentData().toByteArray(), QByteArray(1, 4));
 			}
