@@ -44,6 +44,12 @@ $branches = @(Read-GitHub "$fork/branches?per_page=100")
 if (!$branches.Count -or $branches.Count -ge 100) { throw 'Check fork branch pagination.' }
 $open = @(Read-GitHub "$upstream/pulls?state=open&per_page=100")
 if ($open.Count -ge 100) { throw 'Check upstream pull request pagination.' }
+$byRunId = @{}
+# Fetch recent runs together to stay within the anonymous request budget.
+$recent = Read-GitHub "$fork/actions/runs?per_page=100"
+foreach ($entry in $recent.workflow_runs) {
+    $byRunId[[long]$entry.id] = $entry
+}
 $known = @{}
 foreach ($item in $queue.changes) {
     if ($item.upstreamPr) { $known[$item.id] = Read-Pull $item.upstreamPr }
@@ -87,10 +93,15 @@ $changes = foreach ($item in $queue.changes) {
     foreach ($w in $watch) {
         if ($item.id -in $w.Affected) { $notes += "Review overlap with #$($w.Number) ($($w.State))." }
     }
+    if ($item.ciOnly) { $notes += 'Integration for CI only. Do not submit the branch.' }
     $ci = 'untracked'
+    $runBranch = if ($item.runBranch) { $item.runBranch } else { $item.branch }
     if ($item.run) {
-        $run = Read-GitHub "$fork/actions/runs/$([long]$item.run)"
-        if ($run.head_sha -ne $item.commit -or $run.head_branch -cne $item.branch) {
+        $run = $byRunId[[long]$item.run]
+        if (!$run) { $run = Read-GitHub "$fork/actions/runs/$([long]$item.run)" }
+        if ($run.id -ne $item.run -or $run.head_sha -cne $item.commit -or
+            $run.head_branch -cne $runBranch -or $run.name -cne 'CMake' -or
+            $run.event -cne 'push' -or $run.repository.full_name -ne $fork) {
             throw "Unexpected workflow revision for $($item.id)"
         }
         $ci = if ($run.conclusion) { $run.conclusion } else { $run.status }
@@ -101,6 +112,8 @@ $changes = foreach ($item in $queue.changes) {
         OpenPRs = $openPRs
         TrackedPR = $pr
         PendingPrerequisites = $pending
+        RunId = $item.run
+        RunBranch = $runBranch
         PinnedRun = $ci
         Notes = $notes
     }
@@ -109,6 +122,7 @@ $changes = foreach ($item in $queue.changes) {
     CheckedUtc = [DateTime]::UtcNow.ToString('o')
     Main = $main
     MainChanged = $main -ne $queue.reviewedMain
+    ForkMain = ($branches | Where-Object name -CEQ 'main').commit.sha
     Watch = @($watch)
     Changes = $changes
 }

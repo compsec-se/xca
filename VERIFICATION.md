@@ -2,6 +2,42 @@
 
 [Review queue](README.md) · [Local-only branches](LOCAL-WORK.md) · [D1](drafts/D1.md) · [P1b.1](drafts/P1b.1.md) · [P1b.2](drafts/P1b.2.md) · [D2.1](drafts/D2.1.md) · [D2.2](drafts/D2.2.md) · [P4](drafts/P4.md) · [P2a](drafts/P2a.md)
 
+## January verification
+
+On 2 January 2027 the Windows Release builds below passed their complete CTest selections, including the GUI suite. The P6 build headers initially referred to older revisions. Both checkouts were reconfigured and rebuilt before rerunning the tests. The other five builds already recorded their exact source commits. Each source checkout was clean, and every expected CTest entry ran without failures or skips. These are seven overlapping suites.
+
+| Entry | Revision | Local CTest | Scope |
+| --- | --- | ---: | --- |
+| Mock759 | `0324ba82` | 8/8 | Shared in-process provider, ten upstream token rows also registered in the console selection |
+| P3b.2 | `0378a63a` | 12/12 | Generation policy UI, policy templates and context authentication |
+| P5b | `815990cc` | 8/8 | Original fixed-ID preview, status and refresh |
+| P6a | `1840ccff` | 8/8 | Certificate and stored token-key reference comparison |
+| P6b | `11daf90d` | 8/8 | Duplicate recheck after login |
+| H2-H3 | `72528b05` | 8/8 | Authenticated lookup, private key selection and the H2.1 replay |
+| Combined760 | `eb740799` | 19/19 | Eighteen console entries and one GUI suite with the revised selector and combined HSM, PIV, CLI and issuance work |
+
+The earlier detailed comparison on the same Combined760 revision counted 537 functional Qt cases, excluding setup, cleanup and duplicate execution of the console subset. This retained all 530 cases from the #759 integration and added seven selector cases. The HSM mock covers 81 signing cases and 19 generation cases. These counts describe test functions and data rows. They do not measure line coverage.
+
+### Fork jobs
+
+| Run | Windows Qt 5 | Ubuntu Qt 5 | Ubuntu Qt 6 | macOS Qt 6 |
+| --- | --- | --- | --- | --- |
+| [Mock759](https://github.com/compsec-se/xca/actions/runs/53171697666) | [queued](https://github.com/compsec-se/xca/actions/runs/53171697666/job/164655104689) | [queued](https://github.com/compsec-se/xca/actions/runs/53171697666/job/164655104754) | [queued](https://github.com/compsec-se/xca/actions/runs/53171697666/job/164655104745) | [queued](https://github.com/compsec-se/xca/actions/runs/53171697666/job/164655104465) |
+| [P3b.2](https://github.com/compsec-se/xca/actions/runs/53171697542) | [in progress](https://github.com/compsec-se/xca/actions/runs/53171697542/job/164655104015) | [queued](https://github.com/compsec-se/xca/actions/runs/53171697542/job/164655104571) | [in progress](https://github.com/compsec-se/xca/actions/runs/53171697542/job/164655104317) | [queued](https://github.com/compsec-se/xca/actions/runs/53171697542/job/164655104312) |
+| [P5b](https://github.com/compsec-se/xca/actions/runs/53171696993) | [in progress](https://github.com/compsec-se/xca/actions/runs/53171696993/job/164655102955) | [in progress](https://github.com/compsec-se/xca/actions/runs/53171696993/job/164655102664) | [in progress](https://github.com/compsec-se/xca/actions/runs/53171696993/job/164655103063) | [queued](https://github.com/compsec-se/xca/actions/runs/53171696993/job/164655102966) |
+| [P6a](https://github.com/compsec-se/xca/actions/runs/53171697652) | [queued](https://github.com/compsec-se/xca/actions/runs/53171697652/job/164655104906) | [queued](https://github.com/compsec-se/xca/actions/runs/53171697652/job/164655104845) | [in progress](https://github.com/compsec-se/xca/actions/runs/53171697652/job/164655104486) | [queued](https://github.com/compsec-se/xca/actions/runs/53171697652/job/164655104814) |
+| [P6b](https://github.com/compsec-se/xca/actions/runs/53171611229) | [in progress](https://github.com/compsec-se/xca/actions/runs/53171611229/job/164654835969) | [in progress](https://github.com/compsec-se/xca/actions/runs/53171611229/job/164654835930) | [in progress](https://github.com/compsec-se/xca/actions/runs/53171611229/job/164654836027) | [queued](https://github.com/compsec-se/xca/actions/runs/53171611229/job/164654835652) |
+| [H2-H3](https://github.com/compsec-se/xca/actions/runs/53171697053) | [in progress](https://github.com/compsec-se/xca/actions/runs/53171697053/job/164655102888) | [in progress](https://github.com/compsec-se/xca/actions/runs/53171697053/job/164655102900) | [in progress](https://github.com/compsec-se/xca/actions/runs/53171697053/job/164655102648) | [queued](https://github.com/compsec-se/xca/actions/runs/53171697053/job/164655102896) |
+| [Combined760](https://github.com/compsec-se/xca/actions/runs/53171611374) | [in progress](https://github.com/compsec-se/xca/actions/runs/53171611374/job/164654836499) | [in progress](https://github.com/compsec-se/xca/actions/runs/53171611374/job/164654836552) | [in progress](https://github.com/compsec-se/xca/actions/runs/53171611374/job/164654836476) | [queued](https://github.com/compsec-se/xca/actions/runs/53171611374/job/164654836162) |
+
+The job links above record the initial 28-job matrix. Results are provisional while the runs are active.
+
+GitHub had paused workflows on the fork when Mock759, P3b.2, P5b, P6a and H2-H3 were first pushed. After reactivation, temporary CI branches triggered the unchanged CMake workflow on those exact commits. P6b and Combined760 triggered directly. The [registry](queue.json) records the source branch, commit and run, including the triggering branch where it differed. GitHub selects the console label. The complete GUI tests, including the P3b.2 dialog, ran locally.
+
+### Earlier read-only hardware checks
+
+Prior to this publication, a lab YubiKey with firmware 5.7.4 and YKCS11 2.7.3 was used to check P5b and the combined selector after #760. In the combined build, PIV slot `82` (ID `05`) showed a public RSA key and certificates. Slot `83` (ID `06`) showed no visible keys or certificates. Refresh preserved the correct details, switching slots cleared stale information and Cancel returned to the empty list without a login prompt. The RSA-3072 public key and certificate were unchanged. Selection of the device defaults and RSA-3072 did not exercise policy generation or readback. The publication checks used no hardware.
+
 ## Local builds
 
 Windows x64, MinGW Release, Qt 5.15.2 and SQLite. The console suite includes `test_token`. QtTest counts include setup and teardown. Each repeat ran the token target in a fresh process. The separate GUI suite ran offscreen.
@@ -16,7 +52,7 @@ Windows x64, MinGW Release, Qt 5.15.2 and SQLite. The console suite includes `te
 
 An isolated build of D1 combined with both P1b changes passed all 76 token entries. The P1b.1 build with the reviewed previews of #756 and #718 also passed both CTest suites and all 44 token entries. P1b.2 conflicts with that version of #718. No P1b.2 run with #718 is claimed.
 
-The [fork workflow](https://github.com/compsec-se/xca/blob/4ce5552f2379ef143cae663223bb66b29dcfba0d/.github/workflows/cmake.yaml) runs the console suite. Use the individual [run links](README.md#changes) for CI outcomes. P1a's fork run used the same commit on a temporary branch. The [upstream #756 run](https://github.com/chris2511/xca/actions/runs/50607805484) reported `action_required` at review. Fork results are independent of upstream approval.
+The [fork workflow](https://github.com/compsec-se/xca/blob/4ce5552f2379ef143cae663223bb66b29dcfba0d/.github/workflows/cmake.yaml) runs the console suite. Use the individual [run links](README.md#changes) for CI outcomes. P1a's fork run used the same commit on a temporary branch. The [original upstream run](https://github.com/chris2511/xca/actions/runs/50607805484) reported `action_required` at the initial review. [PR #756](https://github.com/chris2511/xca/pull/756) subsequently merged on 1 January 2027.
 
 ## P4 and P2a
 
@@ -25,7 +61,7 @@ The [fork workflow](https://github.com/compsec-se/xca/blob/4ce5552f2379ef143cae6
 | P4 `21eec90a` | 7/7 standalone and 14/14 integrated CTest targets. The GUI test selected RSA 3072 and retained manual size entry. | [3/4 passed](https://github.com/compsec-se/xca/actions/runs/51571305219) |
 | P2a `c8e5c639` | 20/20 targeted mock outcomes, 9/9 standalone CTest targets and 14/14 on an integrated checkout. | [3/4 passed](https://github.com/compsec-se/xca/actions/runs/51571305163) |
 
-The workflow runs the console suite. P2a's management prompt test belongs to that suite. P4's focused GUI test ran locally. Neither change has been exercised on a physical token.
+The workflow runs the console suite. P2a's management prompt test belongs to that suite. P4's focused GUI test ran locally. Later hardware checks selected 3072 in the combined dialog. Generating a key with this preset and testing the two P2a management modes remain pending.
 
 | Platform | Qt | P4 | P2a |
 | --- | --- | --- | --- |
@@ -66,7 +102,7 @@ The [P3a.1 run](https://github.com/compsec-se/xca/actions/runs/52715154580) was 
 
 ## Additional local verification
 
-The results below came from separate Windows x64 checkouts using synthetic inputs and disposable databases. Several corresponding branches now have the pinned fork runs above; P3b.2, P5b and H2/H3/H2.1 retain local-only refs. Integrated checkouts are not submission branches.
+The results below came from separate Windows x64 checkouts using synthetic inputs and disposable databases. See [January verification](#january-verification) for the later P3b.2, P5b and HSM integration checks.
 
 | Work | Local result |
 | --- | --- |
@@ -76,9 +112,9 @@ The results below came from separate Windows x64 checkouts using synthetic input
 | P3a | 11/11 standalone and 15/15 integrated CTest targets, including the PKCS#11 context-authentication mock, issuance tests and GUI suite. The mock also signs through OpenSSL's token-key callback. No physical-token or complete GUI/CLI signing run. |
 | P3b.1 | Targeted generation-policy mock passed 1/1; full standalone CTest passed 12/12 targets (11 console and one GUI). A detached combined checkout at `35a4c93d` passed 16/16 targets (15 console and one GUI), including context authentication, generation policy and issuance. The mock checks omitted defaults, one-byte private-template values, provider and firmware checks, and errors without a silent retry. No GUI policy controls, readback, complete GUI/CLI flow, or physical-token run. |
 | P3a.1 | Standalone Windows build passed 11/11 CTest targets (ten console and one GUI) at `90dfbc89`. The mock covers consecutive decryptions, OpenSSL's RSA private-decrypt callback, ordinary and missing attributes, cancellation, rejected authentication, malformed attributes, the protected path and database-password isolation. No physical-token or complete GUI/CLI flow. |
-| P3b.2 | Targeted synthetic GUI test passed 1/1; full standalone CTest passed 12/12 targets (eleven console and one GUI) at `0378a63a`. The dialog test checks provider and firmware gates, defaults, switching and no session/login/generation while open. Detached combined checkout at `75107861` passed 16/16 targets (fifteen console and one GUI), including context authentication, generation policy and issuance. No physical-token or effective-policy verification. |
+| P3b.2 | Targeted synthetic GUI test passed 1/1; full standalone CTest passed 12/12 targets (eleven console and one GUI) at `0378a63a`. The dialog test checks provider and firmware gates, defaults, switching and no session/login/generation while open. Detached combined checkout at `75107861` passed 16/16 targets (fifteen console and one GUI), including context authentication, generation policy and issuance. Effective policy was only simulated. |
 | H2 and H3 | The 68 frozen HSM mock cases and their call traces passed on H3 and the detached combined build. Local console and GUI CTest targets passed. The model also exercised synthetic certificate issuance and CRL signing. No physical HSM result is claimed. |
-| H2.1 | Local topic `608f96ce` passed 7/7 predecessor CTest targets and four new placeholder-serial cases. H3 replay `72528b05` passed 8/8 CTest, the original 68 HSM cases with unchanged traces, four new serial cases, and 94/94 extra probes. Its model retained the same 44 known failures with no regressions. Current-main integration `35bad1c0` passed 17/17 CTest including GUI, 94/94 probes and 78/78 model outcomes. The detailed report and replay script remain local to the development workspace. No physical device or fork run. |
+| H2.1 | Local topic `608f96ce` passed 7/7 predecessor CTest targets and four new placeholder-serial cases. H3 replay `72528b05` passed 8/8 CTest, the original 68 HSM cases with unchanged traces, four new serial cases, and 94/94 extra probes. Its model retained the same 44 known failures with no regressions. The earlier integration `35bad1c0` passed 17/17 CTest including GUI, 94/94 probes and 78/78 model outcomes. The detailed report and replay script remain local to the development workspace. No physical device was used in that check. |
 
 The cross-database checks do not establish crash recovery, power-loss behavior, concurrent issuance or physical-token signing. No raw database, key, credential or device log is included in this branch.
 
@@ -154,8 +190,8 @@ Each check explicitly clicked No. The five rows remained visible, and the RSA-30
 | [P5b](drafts/P5b.md) `815990cc` | 8/8 | 86/86 |
 | Integrated `0ed461fc` | 16/16 | 138/138 |
 
-All ten original failures pass in P5b and the integrated build. P5a has a fork branch and pinned workflow; P5b remains local. The integrated version retains the P3 policy check before opening a session. The Windows tests use a recording module for fixed IDs. A disposable SoftHSM 2.7 token also passed the automatic-ID path in P5b, including cancellation, RSA-3072 generation and a CSR verified with XCA and OpenSSL. No physical device was used.
+All ten original failures pass in P5b and the integrated build. Both P5a and the original P5b have pinned fork runs. The integrated version retains the P3 policy check before opening a session. The Windows tests use a recording module for fixed IDs. A disposable SoftHSM 2.7 token also passed the automatic-ID path in P5b, including cancellation, RSA-3072 generation and a CSR verified with XCA and OpenSSL. The later lab observation is described [above](#earlier-read-only-hardware-checks).
 
 ### Original test-only results
 
-The [P5 analysis](analysis/P5.md) describes the local test-only commit `b3ef3087` on P1b.2. The unmodified parent passed 8/8 CTest targets. With the new tests, 7/8 targets pass; `test_token` reports 60 passing and 10 failing Qt cases. Nine preview failures stop at the missing `keyStatus` field after zero session, login, generation and creation checks. Later search and display assertions did not run. One failure exposes missing `C_FindObjectsFinal` cleanup after a `C_FindObjects` error. The detached combined checkout at `44a5552c` passed 15/16 CTest targets; its QtTest XML records 112 passing and 10 failing cases. These results do not prove a read-only preview or absence of random-generator calls; no physical token was used for P5.
+The [P5 analysis](analysis/P5.md) describes the local test-only commit `b3ef3087` on P1b.2. The unmodified parent passed 8/8 CTest targets. With the new tests, 7/8 targets pass; `test_token` reports 60 passing and 10 failing Qt cases. Nine preview failures stop at the missing `keyStatus` field after zero session, login, generation and creation checks. Later search and display assertions did not run. One failure exposes missing `C_FindObjectsFinal` cleanup after a `C_FindObjects` error. The detached combined checkout at `44a5552c` passed 15/16 CTest targets; its QtTest XML records 112 passing and 10 failing cases. These original tests used no physical token and did not establish read-only behavior or the absence of random-generator calls.

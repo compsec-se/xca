@@ -10,10 +10,10 @@ The backend template change is in P3b.1. Device defaults omit both vendor attrib
 
 ## Verification
 
-The synthetic GUI test covers provider and firmware gates, exact visible choices, defaults, switching, no session/login/generation while the dialog is open, and the disabled remembered-default box. Its targeted run passed 1/1. The standalone Windows build passed 12/12 CTest targets (eleven console and one GUI). A detached combined checkout at `75107861` passed 16/16 CTest targets (fifteen console and one GUI), including context authentication, generation policy and issuance; it is test evidence, not a submission branch. P3b.1 already tests template values and no fallback; P1b.1 tests occupied fixed IDs. No physical-token or effective-policy verification is claimed for this GUI change, and no policy readback is shown.
+The synthetic GUI test covers provider and firmware gates, exact visible choices, defaults, switching, no session/login/generation while the dialog is open, and the disabled remembered-default box. Its targeted run passed 1/1. The standalone Windows build passed 12/12 CTest targets (eleven console and one GUI). A detached combined checkout at `75107861` passed 16/16 CTest targets (fifteen console and one GUI), including context authentication, generation policy and issuance.
+
+In the later integration build `eb740799`, the YubiKey preview used **Device default** for both controls and stopped at the destination selector. No explicit policy was selected and no key was generated. The GUI displays requested values. Reading back the policy and verifying the device's actual PIN and touch behavior remain separate tests.
 
 ## Dependencies and review notes
 
-The GUI diff is local commit `0378a63a` over P3b.1 template transport, integrated P1b.1 occupied-slot protection (`02ac3e41`) and a separate [P3a.1 correction](P3a.1.md) for per-operation authentication during decryption (`2c5419d5` in this stack). P3a covers signing. PIN Always should not be exposed for RSA keys until the decryption path is handled, because the dialog does not know how the key will later be used. Review the GUI change as a small upstream diff after its prerequisites are integrated.
-
-The controls reflect a requested policy, not a verified effective hardware state. A future provider-reported readback or physical-token check should label that evidence separately. This branch has not been published or submitted upstream.
+The GUI diff is commit `0378a63a` over [P3b.1 template transport](P3b.1.md), integrated [P1b.1 occupied-slot protection](P1b.1.md) (`02ac3e41`) and a separate [P3a.1 correction](P3a.1.md) for per-operation authentication during decryption (`2c5419d5` in this stack). P3a covers signing. PIN Always requires both paths for RSA keys because the dialog cannot predict their later use. Review the GUI change as a small upstream diff after its prerequisites are integrated.

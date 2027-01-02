@@ -12,4 +12,4 @@ Twenty targeted PKCS#11 mock outcomes passed, including other providers, missing
 
 ## Dependency and submission notes
 
-[Fork commit `c8e5c639`](https://github.com/compsec-se/xca/commit/c8e5c639fb636d3990091ff543891c7ce5bbfcc7) has direct parent P1a `0f6fecb7df44f4a5f6215f573f9e5e701f328b4c` ([upstream #756](https://github.com/chris2511/xca/pull/756)). This draft has not been submitted. Before a PR, reconcile the P1a base with current upstream, review the final English text for translation, and run a controlled real-token prompt check. Keep credentials, raw device logs and identifying lab details out of the PR.
+[Fork commit `c8e5c639`](https://github.com/compsec-se/xca/commit/c8e5c639fb636d3990091ff543891c7ce5bbfcc7) follows P1a, now merged as [#756](https://github.com/chris2511/xca/pull/756). Adapt the prompt tests to the mock in [#759](https://github.com/chris2511/xca/pull/759), check the English text for translation and verify both management modes on a lab token. Keep credentials and device identifiers out of the PR.

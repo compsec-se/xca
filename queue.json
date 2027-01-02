@@ -1,18 +1,21 @@
 {
-  "reviewedOn": "2026-12-30",
+  "reviewedOn": "2027-01-02",
   "upstream": "chris2511/xca",
   "target": "main",
-  "reviewedMain": "830d3493bf511a1af941009620e2217ec2c98917",
+  "reviewedMain": "cddad543cc656cc541d9b37bbc9f91b62eb2592f",
   "fork": "compsec-se/xca",
   "watch": [
     {
-      "pr": 718,
-      "head": "6f147c9e3a066eb19d3793f8e023b6dd0bfdf063",
-      "affected": [
-        "P1b.2",
-        "D2.2"
-      ],
-      "reason": "P1b.2 changes pki_scard::select_id(). The D2.2 development branch includes P1b.2."
+      "pr": 759,
+      "head": "f4bedb638b746c93bbdba1b5e434a5144e3e9910",
+      "affected": ["P1a", "D1", "P1b.1", "P2a", "Mock759", "Combined760"],
+      "reason": "Merged. Use the in-process mock for GUI cases and keep a loadable provider for separate CLI processes."
+    },
+    {
+      "pr": 760,
+      "head": "8cb34f8df84bcd808eb25b35e02edfe2307df631",
+      "affected": ["P1b.1", "P1b.2", "P5a", "P5b", "D2.2", "Combined760"],
+      "reason": "Merged. Reconcile the fixed-ID selector and retain independent checks before writing."
     }
   ],
   "changes": [
@@ -23,7 +26,9 @@
       "parent": "3a012485bbbc583f17bf42ec3f8eec41c6a0a9d3",
       "dependsOn": null,
       "upstreamPr": 756,
-      "draft": null
+      "draft": null,
+      "run": 50598861131,
+      "runBranch": "ci/p1a-0f6fecb7"
     },
     {
       "id": "D1",
@@ -131,10 +136,10 @@
       "commit": "d608d628af0e8b1f14e3879b7b654407819e6f44",
       "parent": "8dcf4120e65908aa341a7d68f870d292ba86bbb1",
       "dependsOn": "C3.1",
-      "localPrerequisites": ["C3.2", "C3.4"],
       "upstreamPr": null,
       "draft": null,
-      "run": 52715154599
+      "run": 52715154599,
+      "includedPrerequisites": ["C3.2", "C3.4"]
     },
     {
       "id": "C4",
@@ -182,10 +187,10 @@
       "commit": "0103fb6f959430fc26e24220939da980dace4dd6",
       "parent": "7e9d7532c0e54635d6995014f3b4e542fc85d2e2",
       "dependsOn": "P1b.2",
-      "localPrerequisites": ["P5 search cleanup"],
       "upstreamPr": null,
       "draft": "drafts/P5a.md",
-      "run": 52715156308
+      "run": 52715156308,
+      "includedPrerequisites": ["P5 search cleanup"]
     },
     {
       "id": "S1",
@@ -226,6 +231,84 @@
       "upstreamPr": null,
       "draft": null,
       "run": 52715155934
+    },
+    {
+      "id": "Mock759",
+      "branch": "test/pkcs11-mock-759",
+      "commit": "0324ba823ea42700fcf369d10016d5820ffcbe0e",
+      "parent": "74006fe03167fdd360f62d3b055b04e1fde8e7ea",
+      "dependsOn": null,
+      "upstreamPr": null,
+      "draft": null,
+      "run": 53171697666,
+      "runBranch": "ci/mock759-0324ba82"
+    },
+    {
+      "id": "P3b.2",
+      "branch": "feat/ykcs11-generation-policy-ui",
+      "commit": "0378a63a5060513b38fe2a9d5b3fcdf801c5a98c",
+      "parent": "2c5419d52a3cac473a5ca4af9222a5e2b17aa4ac",
+      "dependsOn": ["P3b.1", "P1b.1", "P3a.1"],
+      "upstreamPr": null,
+      "draft": "drafts/P3b.2.md",
+      "run": 53171697542,
+      "runBranch": "ci/p3b.2-0378a63a"
+    },
+    {
+      "id": "P5b",
+      "branch": "feat/show-pkcs11-destination-status",
+      "commit": "815990cc6f4172932d53361b4bcb0d93a7c852b6",
+      "parent": "0103fb6f959430fc26e24220939da980dace4dd6",
+      "dependsOn": "P5a",
+      "upstreamPr": null,
+      "draft": "drafts/P5b.md",
+      "run": 53171696993,
+      "runBranch": "ci/p5b-815990cc"
+    },
+    {
+      "id": "P6a",
+      "branch": "fix/verify-token-certificate-key",
+      "commit": "1840ccfff54b845f086645598a1fc1b6c35c2008",
+      "parent": "815990cc6f4172932d53361b4bcb0d93a7c852b6",
+      "dependsOn": "P5b",
+      "upstreamPr": null,
+      "draft": "drafts/P6a.md",
+      "run": 53171697652,
+      "runBranch": "ci/p6a-1840ccff"
+    },
+    {
+      "id": "P6b",
+      "branch": "fix/recheck-certificate-after-login",
+      "commit": "11daf90de19f07b620c0f0a6b298f121681a48a4",
+      "parent": "5a8998050c97ec277bf815d0f7bd9383eb2d5390",
+      "dependsOn": "P6a",
+      "upstreamPr": null,
+      "draft": "drafts/P6b.md",
+      "run": 53171611229,
+      "includedPrerequisites": ["5a899805"]
+    },
+    {
+      "id": "H2-H3",
+      "branch": "integration/h21-h3",
+      "commit": "72528b0569e6d41c09af3dec1ca1173c8ff47cdf",
+      "parent": "27e34fee4b6a9dbe0473f8c14c43159217a9e12d",
+      "dependsOn": null,
+      "upstreamPr": null,
+      "draft": null,
+      "run": 53171697053,
+      "runBranch": "ci/h2-h3-72528b05",
+      "ciOnly": true
+    },
+    {
+      "id": "Combined760",
+      "branch": "ci/slot760-eb740799",
+      "commit": "eb740799ba3543f34d4bbb0d70fe802b0219c1f3",
+      "parent": "29930baa4bbd5d47f91f0344fb6394b56806b997",
+      "dependsOn": null,
+      "upstreamPr": null,
+      "draft": null,
+      "run": 53171611374,
+      "ciOnly": true
     }
   ]
 }

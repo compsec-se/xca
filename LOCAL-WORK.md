@@ -1,43 +1,34 @@
-# Local candidates awaiting fork publication
+# Local work and next steps
 
-[Published branch queue](README.md) · [Submission guide](SUBMISSION.md) · [Verification](VERIFICATION.md)
+[Published queue](README.md) · [Verification](VERIFICATION.md) · [Submission guide](SUBMISSION.md)
 
-Snapshot of 30 December 2026. The seven code branches below have **local refs only**. The other twenty-one code branches are on the [published queue](README.md) and pinned in `queue.json`. C3.2 and C3.4 are ancestors of the published C3.3 tip, but neither has its own fork ref. No branch in this file has an upstream PR. Review each direct parent and test history when planning individual submissions.
+As of 2 January 2027, the fork has four more development branches, the Mock759 test branch and two CI integrations. This page distinguishes original topic commits, equivalent changes replayed on another base and work that is still planned. No new upstream submission accompanies this update.
 
-| Change | Local branch tip | Direct parent | Required context | Submission draft |
-| --- | --- | --- | --- | --- |
-| C3.2 · Report CLI failures | `fix/report-cli-failures` `cca5de48` | `a8cf29dd` | C3.1 and its signing-key cleanup; branch tip also includes a follow-up for partial PEM input | Pending |
-| C3.4 · Report partial PEM export | `fix/report-partial-pem-export` `8dcf4120` | C3.2 `cca5de48` | C3.2 | Pending |
-| P3b.2 · Select YKCS11 generation policies in GUI | `feat/ykcs11-generation-policy-ui` `0378a63a` | Integrated P3a.1 `2c5419d5` | P3b.1 backend and P1b.1 occupied-slot guard are also in the local stack; extract GUI diff for submission | [Draft](drafts/P3b.2.md) |
-| H2 · Authenticate before looking up an HSM signing key | `fix/authenticate-hsm-before-lookup` `2c10bc6f` | H2 test baseline `1dcc7dfb` | Retain a scoped authenticated session through key lookup and signing | Pending |
-| H3 · Verify the private HSM signing key | `fix/verify-hsm-private-key` `27e34fee` | H3 test baseline `bafa9b5f` | Includes H2; validate the returned private key against the selected public key | Pending |
-| H2.1 · Reject an unavailable stored HSM serial | `fix/reject-placeholder-hsm-serial` `608f96ce` | H2 `2c10bc6f` | Four frozen zero-serial cases; H3 and current-main integration replays | Pending |
+## HSM development history
 
-P3b.2 passed its standalone suite, and the detached combined checkout at `75107861` passed all 16 CTest targets. H2/H3 passed their frozen 68-case mock matrix. H2.1 added four zero-serial cases without changing the prior 68 results; the full current-main integration passed 17/17 CTest targets, 94/94 extra probes and 78/78 model outcomes. No physical HSM result is claimed. Do not treat either stack as one upstream PR.
+The fork's [H2-H3 integration](https://github.com/compsec-se/xca/tree/integration/h21-h3) and [Combined760 build](https://github.com/compsec-se/xca/tree/ci/slot760-eb740799) serve different purposes. Use the first to test the signing changes in isolation and the second to check their interaction with generation, issuance, CLI and the revised selector.
 
-## P5 implementation and original regression baseline
+| Change | Original local revision | Where to find the tested change on the fork |
+| --- | --- | --- |
+| H2 · Authenticate before lookup | `fix/authenticate-hsm-before-lookup` · `2c10bc6f` | Exact commit in H2-H3. Only 50 of the 68 frozen cases passed before H3. |
+| H3 · Resolve the correct signing key | `fix/verify-hsm-private-key` · `27e34fee` | Exact commit in H2-H3 with prerequisite cleanup in `7e320268` and `bafa9b5f`. All 68 cases passed together. |
+| H2.1 · Reject placeholder serials | `fix/reject-placeholder-hsm-serial` · `608f96ce` | Replayed as `72528b05` after H3. The four added cases pass. The original topic starts on H2 alone. |
+| H1 · Select the modification role | `fix/yubihsm-modification-role` · `d5693bc2` | Combined760 includes `f787c4e5` and `a31df11e`. Generation was guarded until H5. |
+| H4a · Generate RSA signing keys | `feat/yubihsm-rsa-signing-template` · `5663260b` | Combined760 includes `20bc06e5` and `bef00da4`. Its template depends on later handling of the generated objects. |
+| H5 · Bind the returned key objects | `fix/bind-yubihsm-generated-key` · `a0213373` | Combined760 includes `4b7554b5`, `a9b100be` and `8bf4d697`. The last change limits native HSM ID selection to generation and preserves the import path. |
 
-| Change | Local branch tip | Base | Submission draft |
-| --- | --- | --- | --- |
-| P5b · Destination status and refresh | `feat/show-pkcs11-destination-status` `815990cc` | P5a | [Draft](drafts/P5b.md) |
+Keep the original H1, H4a and H5 topics out of standalone submissions until their prerequisites and the generation-only correction travel with the relevant changes. The device-specific paths have mock coverage. Creating a key, reopening the database, signing and verifying against a physical HSM remain pending. H4b (EC generation) is planned.
 
-P5b's standalone suite passed 8/8 CTest targets and 86 token outcomes; the combined checkout passed 16/16 targets. P5a has its own published fork ref and pinned run. The original failing regression branch remains separate. See [verification](VERIFICATION.md#p5-destination-observation-baseline) for results and scope.
+## Other work without a dedicated fork branch
 
-The [P5 analysis](analysis/P5.md) records local `test/pkcs11-destination-visibility` commit `b3ef3087`, based directly on P1b.2 `2e0334ac`. This is a deliberately failing regression branch, not a production change or a ready PR candidate. The unmodified parent passed 8/8 CTest targets; after the new tests, 7/8 targets pass and `test_token` reports 60 passing and 10 failing Qt cases. Nine preview cases stop at the missing `keyStatus` field after initial zero-call checks, so later search and display assertions have not run. One case exposes incomplete `C_FindObjects` cleanup. The detached combined checkout at `44a5552c` passed 15/16 CTest targets; its QtTest XML records 112 passing and 10 failing cases. No P5 hardware work or publication has occurred.
+| Area | Revision or decision | Follow-up |
+| --- | --- | --- |
+| C3.2 and C3.4 | `cca5de48` and `8dcf4120` are already reachable through C3.3 and C4. | Preserve the full CLI regression suite when separating changes. |
+| Original P5 regression baseline | `test/pkcs11-destination-visibility` at `b3ef3087` deliberately fails ten cases. | Keep the [baseline](analysis/P5.md#local-test-only-baseline) for comparisons. P5a and P5b have published branches. |
+| Selector adaptation | Local `feat/pkcs11-slot-overview-760` and the fork's Combined760 point to the same `eb740799`. | Split write checks, observation and the current selector before upstream review. |
+| P1b.3 and D2.3 | Intentional replacement and partial deletion reporting remain separate topics. | Design the replacement flow separately. Exercise partial deletion with the mock first. |
+| P2a, P3a, P3a.1 and P3b | Prompt, context authentication and policy tests use synthetic inputs. | Confirm both management modes, repeated operations and the effective PIN and touch policies on disposable devices. |
+| P6 | P6a and P6b cover reference matching and duplicate checks. | Verify explicit destination selection, storage, renewal and readback after reconnection. |
+| P7 and P8 | A lab issuance protocol is prepared. Attestation is optional. | Complete an isolated issuance and revocation cycle before considering attestation. |
 
-## Local verification boundary
-
-- C1's 18 frozen PKCS#11 mock cases and C2's 31 frozen retry cases passed. The final C1–C3 stack passed its 38 C3 cases and full local GUI/console suite. The development tips must be split and rechecked before upstream submission.
-- C4 passed 57 Qt issuance outcomes and 13 CTest targets on its standalone local build. A separate integrated build with P2a passed 14 CTest targets. Synthetic CLI issuance passed four scenarios on PostgreSQL 18.7 and three on MariaDB 11.4 through Connector/ODBC 3.2; failures left no partial certificate or CSR update and an explicit retry succeeded. The MariaDB run does not exercise a deferred commit fault.
-- P3a passed 11 standalone and 15 combined CTest targets, including the PKCS#11 mock and GUI suite. The mock covers consecutive signatures, the OpenSSL callback, cancellation, rejected authentication, ordinary keys, malformed attributes, a protected authentication path and separation from the database password. No physical token or complete GUI/CLI signing workflow was used for P3a.
-- P3b.1 passed its targeted policy mock and all 12 standalone CTest targets (11 console and one GUI). A detached combined checkout at `35a4c93d` passed all 16 CTest targets (15 console and one GUI), including context authentication, generation policy and issuance. The mock covers omitted defaults, private-template byte values, provider and firmware checks, and rejection without a fallback attempt. No GUI policy selection or readback, complete GUI/CLI flow, or physical-token check has been performed for P3b.1.
-- P3a.1 passed 11/11 standalone CTest targets (ten console and one GUI). Its mock covers per-operation decryption authentication and the OpenSSL callback. An attribute read error now stops decryption; this is an intentional fail-closed compatibility boundary.
-- P3b.2 passed its targeted GUI mock 1/1, all 12 standalone CTest targets (eleven console and one GUI), and all 16 detached combined targets (fifteen console and one GUI). The combined suite includes context authentication, generation policy and issuance. No physical-token or effective-policy result is claimed.
-- P5's test-only branch passed the parent 8/8 CTest baseline, then produced the expected red result: 7/8 targets and 60 passing/10 failing Qt cases. The failures do not yet exercise all preview assertions and do not establish read-only session behavior or absence of random-generator calls.
-- H2.1 `608f96ce` passed 7/7 predecessor CTest targets on its topic branch. Its H3 replay passed 8/8 targets, 68/68 original traces, four new serial cases and 94/94 extra probes; the 44 earlier model failures were unchanged. The full current-main replay passed 17/17 CTest targets including GUI, 94/94 extra probes and 78/78 model outcomes. A detailed report and replay script remain local to the development workspace.
-
-These are local results, distinct from the pinned fork CI runs on the [published queue](README.md). The integration checkouts combine several development changes and are evidence only. They are not candidates to push or submit as a single PR. Before any further fork publication, confirm the current upstream base and review each branch's actual diff. Keep raw logs, disposable databases, downloaded packages, internal network details and identifying token data out of this public documentation branch.
-
-## Remaining work
-
-Additional CLI follow-ups remain under private review. P3a, P3a.1 and P3b.1 need controlled real-token checks before hardware claims. P3b.2 includes the disabled remembered-default checkbox fix, occupied-slot guard and P3a.1 decryption prerequisite before offering PIN Always. Provider-reported readback and effective hardware behavior remain separate follow-ups. P1b.2 and D2.2 require reconciliation with [upstream #718](https://github.com/chris2511/xca/pull/718). H2, H3 and H2.1 have mock evidence only. H2.1 resolves the four stored-zero-serial identity cases in the current-main integration; physical HSM use remains separate work.
+The fork contains source changes, tests and review notes. Keep private lab paths, credentials, device identifiers, databases, request files and raw logs outside the public record. The [submission guide](SUBMISSION.md) describes how to prepare a small diff for review.
